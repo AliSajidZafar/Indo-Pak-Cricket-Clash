@@ -5,7 +5,8 @@ export type Phase = "toss" | "elect" | "toss_result" | "innings1" | "innings_bre
 export type TossChoice = "bat" | "bowl";
 export type DeliveryKind = "legal" | "wide" | "no_ball";
 export type Line = "wide_leg" | "leg" | "stumps" | "off" | "wide_off";
-export type Length = "yorker" | "full" | "good" | "short";
+export type Length = "bouncer" | "short" | "good" | "full" | "yorker";
+export type Swing = "straight" | "inswing" | "outswing" | "reverse" | "slower";
 export type Contact = "none" | "edge" | "mistimed" | "good" | "perfect";
 export type ExtraType = "wide" | "no_ball" | "bye" | "leg_bye";
 export type Direction = "leg" | "straight" | "off";
@@ -86,6 +87,7 @@ export interface Delivery {
   length: Length;
   speed_kph: number;
   free_hit: boolean;
+  swing: Swing;
 }
 
 export interface Wicket {

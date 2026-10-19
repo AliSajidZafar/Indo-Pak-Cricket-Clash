@@ -13,7 +13,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 from . import engine
 from .db import fetch_stats
-from .models import ElectRequest, MatchState, NewMatchRequest, PlayRequest, TossRequest
+from .models import BowlRequest, ElectRequest, MatchState, NewMatchRequest, PlayRequest, TossRequest
 
 app = FastAPI(title="Indo-Pak Cricket Clash API")
 
@@ -50,7 +50,7 @@ def run_rule(action, *args) -> None:
 
 
 # Bump this on each deploy so /api/health confirms the live build.
-VERSION = "2026.10.16.1"
+VERSION = "2026.10.19.1"
 
 
 @app.get("/api/health")
@@ -104,6 +104,14 @@ def start(match_id: str) -> MatchState:
 def delivery(match_id: str) -> MatchState:
     state = get_match(match_id)
     run_rule(engine.next_delivery, state, rng)
+    return state
+
+
+@app.post("/api/matches/{match_id}/bowl")
+def bowl(match_id: str, body: BowlRequest) -> MatchState:
+    """The user (bowling side) sets up the next ball from their own choices."""
+    state = get_match(match_id)
+    run_rule(engine.user_delivery, state, body.swing, body.length, rng)
     return state
 
 

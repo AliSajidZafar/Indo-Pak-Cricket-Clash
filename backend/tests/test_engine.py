@@ -68,6 +68,57 @@ def test_cannot_start_before_choosing():
             engine.elect_toss(state, "bat")  # the computer already chose
 
 
+def _user_bowling_state(team="IND"):
+    """A started match in which `team` (the user) bowls the first innings."""
+    for seed in range(200):
+        rng = random.Random(seed)
+        state = engine.new_match(team)
+        engine.do_toss(state, "heads", rng)
+        if state.phase == "elect":  # the user won the toss → elect to bowl
+            engine.elect_toss(state, "bowl")
+            return state, rng
+    raise RuntimeError("no winning toss found")
+
+
+def test_user_delivery_uses_choices():
+    state, rng = _user_bowling_state("IND")
+    assert state.innings[-1].bowling == "IND"  # the user is bowling
+    d = engine.user_delivery(state, "inswing", "yorker", rng)
+    assert d.kind == "legal"  # the user's own ball is always legal
+    assert d.length == "yorker"
+    assert d.swing == "inswing"
+    assert d.line == "leg"  # inswing nips back into the stumps/pads
+    # Asking again before the ball is played returns the same pending delivery.
+    assert engine.user_delivery(state, "outswing", "good", rng) is d
+    # It plays out: the computer bats, the ball is scored, the pending ball clears.
+    result = engine.play_ball(state, None, "straight", rng)
+    assert result.delivery.swing == "inswing"
+    assert state.pending_delivery is None
+
+
+def test_user_delivery_rejected_when_batting():
+    """You cannot bowl during your own innings."""
+    for seed in range(200):
+        rng = random.Random(seed)
+        state = engine.new_match("IND")
+        engine.do_toss(state, "heads", rng)
+        if state.phase == "elect":
+            engine.elect_toss(state, "bat")  # the user bats first
+            break
+    else:
+        pytest.skip("no winning toss in range")
+    assert state.innings[-1].batting == "IND"
+    with pytest.raises(engine.RuleError):
+        engine.user_delivery(state, "straight", "good", rng)
+
+
+def test_a_good_ball_is_harder_than_a_loose_one():
+    """Pressure ranks a testing ball above a loose one."""
+    good = engine.Delivery(kind="legal", line="stumps", length="good", speed_kph=140, free_hit=False, swing="outswing")
+    loose = engine.Delivery(kind="legal", line="wide_leg", length="short", speed_kph=135, free_hit=False, swing="straight")
+    assert engine._delivery_pressure(good) > engine._delivery_pressure(loose)
+
+
 @pytest.mark.parametrize("seed", range(200))
 def test_scorecard_adds_up(seed):
     state = play_full_match(seed)

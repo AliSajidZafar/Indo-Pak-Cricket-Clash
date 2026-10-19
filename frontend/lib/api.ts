@@ -1,4 +1,4 @@
-import type { CoinSide, Direction, MatchState, TeamCode, TossChoice } from "@/types/match";
+import type { CoinSide, Direction, Length, MatchState, Swing, TeamCode, TossChoice } from "@/types/match";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -30,6 +30,8 @@ export const api = {
   elect: (id: string, decision: TossChoice) => call(`/${id}/elect`, { decision }),
   startMatch: (id: string) => call(`/${id}/start`),
   delivery: (id: string) => call(`/${id}/delivery`),
+  userDelivery: (id: string, swing: Swing, length: Length) =>
+    call(`/${id}/bowl`, { swing, length }),
   play: (id: string, timingMs: number | null, direction: Direction) =>
     call(`/${id}/play`, { timing_ms: timingMs, direction }),
   simulate: (id: string) => call(`/${id}/simulate`),

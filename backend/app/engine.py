@@ -144,16 +144,74 @@ def next_delivery(state: MatchState, rng: random.Random) -> Delivery:
         line = rng.choice(["wide_off", "wide_leg"])
     else:
         line = rng.choices(["stumps", "off", "leg"], weights=[40, 35, 25])[0]
-    length = rng.choices(["yorker", "full", "good", "short"], weights=[10, 30, 45, 15])[0]
+    length = rng.choices(
+        ["bouncer", "short", "good", "full", "yorker"], weights=[6, 15, 45, 24, 10]
+    )[0]
+    swing = (
+        rng.choices(
+            ["straight", "inswing", "outswing", "reverse", "slower"],
+            weights=[45, 18, 18, 9, 10],
+        )[0]
+        if kind == "legal"
+        else "straight"
+    )
 
     bowler_name = inn.bowlers[inn.current_bowler].name
     bowler = next(p for p in state.teams[inn.bowling].players if p.name == bowler_name)
     speed = rng.randint(128, 148) if bowler.bowling == "pace" else rng.randint(82, 96)
+    if swing == "slower":
+        speed -= 18
 
     state.pending_delivery = Delivery(
-        kind=kind, line=line, length=length, speed_kph=speed, free_hit=state.free_hit
+        kind=kind, line=line, length=length, speed_kph=speed, free_hit=state.free_hit, swing=swing
     )
     return state.pending_delivery
+
+
+# How the bowler (the user) shapes a chosen delivery.
+_LINE_FOR_SWING: dict[str, Line] = {
+    "outswing": "off",
+    "inswing": "leg",
+    "reverse": "stumps",
+    "slower": "stumps",
+    "straight": "stumps",
+}
+
+
+def user_delivery(state: MatchState, swing: str, length: str, rng: random.Random) -> Delivery:
+    """Set up the next ball from the user's bowling choices (always a legal ball)."""
+    inn = current_innings(state)
+    if inn.bowling != state.user_team:
+        raise RuleError("You are not bowling right now.")
+    if state.pending_delivery:
+        return state.pending_delivery
+    if inn.over_complete:
+        inn.this_over = []
+        inn.over_complete = False
+
+    bowler_name = inn.bowlers[inn.current_bowler].name
+    bowler = next(p for p in state.teams[inn.bowling].players if p.name == bowler_name)
+    base = rng.randint(130, 146) if bowler.bowling == "pace" else rng.randint(84, 96)
+    speed = base - (18 if swing == "slower" else 0)
+    line = _LINE_FOR_SWING.get(swing, "stumps")
+
+    state.pending_delivery = Delivery(
+        kind="legal",
+        line=line,  # type: ignore[arg-type]
+        length=length,  # type: ignore[arg-type]
+        speed_kph=speed,
+        free_hit=state.free_hit,
+        swing=swing,  # type: ignore[arg-type]
+    )
+    return state.pending_delivery
+
+
+def _delivery_pressure(d: Delivery) -> float:
+    """How hard a ball is to score off / survive: 0 (loose) .. 1 (testing)."""
+    length_p = {"yorker": 0.8, "good": 0.75, "full": 0.45, "short": 0.32, "bouncer": 0.55}.get(d.length, 0.4)
+    swing_p = {"straight": 0.0, "inswing": 0.18, "outswing": 0.2, "reverse": 0.28, "slower": 0.22}.get(d.swing, 0.0)
+    line_p = {"stumps": 0.15, "off": 0.08, "leg": 0.04, "wide_off": -0.12, "wide_leg": -0.12}.get(d.line, 0.0)
+    return max(0.0, min(1.0, length_p + swing_p + line_p))
 
 
 # --- batting ------------------------------------------------------------------
@@ -185,7 +243,15 @@ def contact_from_timing(timing_ms: int | None) -> Contact:
 def _computer_swing(delivery: Delivery, rng: random.Random) -> tuple[int | None, Direction]:
     if delivery.kind == "wide" and rng.random() < 0.7:
         return None, "straight"
-    timing = max(-340, min(200, round(rng.gauss(0, 150))))
+    pressure = _delivery_pressure(delivery)
+    # A really good ball can beat the bat entirely.
+    if rng.random() < 0.1 * pressure:
+        return None, "straight"
+    # Pressure drags the batsman later and widens the timing error; a loose ball
+    # is easier to middle.
+    sigma = 120 + 150 * pressure
+    mean = -45 * pressure
+    timing = max(-360, min(220, round(rng.gauss(mean, sigma))))
     direction: Direction = rng.choices(["leg", "straight", "off"], weights=[40, 25, 35])[0]
     return timing, direction
 
@@ -246,6 +312,8 @@ def play_ball(
         on_stumps = delivery.line == "stumps"
         roll = rng.random()
         bowled_chance = (0.45 if timing_ms is not None else 0.65) if on_stumps else 0.0
+        if on_stumps and delivery.length in ("yorker", "full"):
+            bowled_chance = min(0.9, bowled_chance + 0.18)  # full and straight — castled
         leg_bye_chance = 0.15 if on_stumps or delivery.line == "leg" else 0.0
         if roll < bowled_chance:
             if can_be_out:
@@ -263,7 +331,8 @@ def play_ball(
             bat_runs = rng.choices([0, 1, 2, 4], weights=[45, 30, 10, 15])[0]
         elif contact == "mistimed":
             angle += rng.gauss(0, 20)
-            outcome = rng.choices(["catch", 0, 1, 2, 4], weights=[22, 30, 35, 10, 3])[0]
+            catch_w = 22 + (16 if delivery.length == "bouncer" else 0)  # top-edged pull
+            outcome = rng.choices(["catch", 0, 1, 2, 4], weights=[catch_w, 30, 35, 10, 3])[0]
             if outcome == "catch":
                 if can_be_out:
                     dismissal = "caught"

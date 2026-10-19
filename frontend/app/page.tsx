@@ -12,12 +12,30 @@ import Scorecard from "@/components/Scorecard";
 import Stadium, { type StadiumHandle } from "@/components/Stadium";
 import { ApiError, api } from "@/lib/api";
 import { TEAM_STYLE, currentInnings } from "@/lib/cricket";
-import type { CoinSide, Direction, MatchState, TeamCode, TossChoice } from "@/types/match";
+import type { CoinSide, Direction, Length, MatchState, Swing, TeamCode, TossChoice } from "@/types/match";
 
 const AIMS: { value: Direction; label: string; key: string }[] = [
   { value: "leg", label: "Leg side", key: "←" },
   { value: "straight", label: "Straight", key: "↑" },
   { value: "off", label: "Off side", key: "→" },
+];
+
+// Bowling: swing is picked with the arrow keys (← out, → in, ↑ straight, ↓ reverse)
+// plus a button for the slower ball.
+const SWINGS: { value: Swing; label: string; key: string }[] = [
+  { value: "outswing", label: "Outswing", key: "←" },
+  { value: "straight", label: "Straight", key: "↑" },
+  { value: "inswing", label: "Inswing", key: "→" },
+  { value: "reverse", label: "Reverse", key: "↓" },
+  { value: "slower", label: "Slower", key: "" },
+];
+// Lengths, back (bouncer) to front (yorker), coloured to match the pitch marker.
+const LENGTHS: { value: Length; label: string; color: string }[] = [
+  { value: "bouncer", label: "Bouncer", color: "bg-red-500/80" },
+  { value: "short", label: "Short", color: "bg-orange-500/80" },
+  { value: "good", label: "Good", color: "bg-green-500/80" },
+  { value: "full", label: "Full", color: "bg-sky-500/80" },
+  { value: "yorker", label: "Yorker", color: "bg-yellow-400/80" },
 ];
 
 export default function Page() {
@@ -28,12 +46,15 @@ export default function Page() {
   const [resultSeq, setResultSeq] = useState(0);
   const [paused, setPaused] = useState(false);
   const [confirmingSkip, setConfirmingSkip] = useState(false);
+  const [bowlSwing, setBowlSwing] = useState<Swing>("straight");
+  const [bowlLength, setBowlLength] = useState<Length>("good");
 
   const stadium = useRef<StadiumHandle>(null);
   const aimRef = useRef<Direction>(aim);
   const matchRef = useRef<MatchState | null>(match);
   const pausedRef = useRef(false);
-  const skipRef = useRef(false); // ask the computer-innings loop to fast-forward
+  const bowlSwingRef = useRef<Swing>(bowlSwing);
+  const bowlLengthRef = useRef<Length>(bowlLength);
   useEffect(() => {
     aimRef.current = aim;
   }, [aim]);
@@ -43,6 +64,12 @@ export default function Page() {
   useEffect(() => {
     pausedRef.current = paused;
   }, [paused]);
+  useEffect(() => {
+    bowlSwingRef.current = bowlSwing;
+  }, [bowlSwing]);
+  useEffect(() => {
+    bowlLengthRef.current = bowlLength;
+  }, [bowlLength]);
 
   const run = useCallback(async (fn: () => Promise<MatchState>) => {
     try {
@@ -53,7 +80,11 @@ export default function Page() {
     }
   }, []);
 
-  const userBatting = !!match && match.user_batting && !currentInnings(match)?.complete;
+  const activeInnings = match ? currentInnings(match) : null;
+  const inPlayPhase = match?.phase === "innings1" || match?.phase === "innings2";
+  const userBatting = !!match && match.user_batting && !activeInnings?.complete;
+  const userBowling =
+    !!match && !!inPlayPhase && !!activeInnings && !activeInnings.complete && activeInnings.batting !== match.user_team;
 
   // Play a single ball: delivery -> swing/wait -> outcome animation -> new score.
   const playBall = useCallback(async () => {
@@ -73,10 +104,26 @@ export default function Page() {
     }
   }, [match, run]);
 
-  // Fast-forward the rest of the opponent's innings (the engine won't skip your
-  // own). While the computer bats, the auto-loop performs the skip so there's no
-  // race over match state.
-  // Open the confirmation first; the actual skip runs only on "Yes".
+  // Bowl a ball with the user's chosen swing + length; the computer bats.
+  const bowlBall = useCallback(async () => {
+    const m = matchRef.current;
+    if (!m || !stadium.current) return;
+    setBusy(true);
+    try {
+      await run(() => api.userDelivery(m.id, bowlSwingRef.current, bowlLengthRef.current));
+      const next = await run(() => api.play(m.id, null, "straight"));
+      if (next.last_ball) {
+        await stadium.current.replay(next.last_ball);
+        setResultSeq((s) => s + 1);
+      }
+      setMatch(next);
+    } finally {
+      setBusy(false);
+    }
+  }, [run]);
+
+  // Fast-forward the rest of the opponent's innings to the result (the engine
+  // won't skip your own). Open the confirmation first; it runs only on "Yes".
   const requestSkip = useCallback(() => setConfirmingSkip(true), []);
 
   const skipInnings = useCallback(() => {
@@ -85,8 +132,14 @@ export default function Page() {
     const inn = m ? currentInnings(m) : null;
     if (!m || !inn || inn.complete || inn.batting === m.user_team) return;
     setPaused(false);
-    skipRef.current = true;
-  }, []);
+    setBusy(true);
+    run(() => api.simulate(m.id))
+      .then((done) => {
+        setMatch(done);
+        setResultSeq((s) => s + 1);
+      })
+      .finally(() => setBusy(false));
+  }, [run]);
 
   // Restart: a fresh match with the same team, back to the toss.
   const restart = useCallback(() => {
@@ -94,7 +147,6 @@ export default function Page() {
     if (!m) return;
     setPaused(false);
     setConfirmingSkip(false);
-    skipRef.current = false;
     setError(null);
     setBusy(true);
     run(() => api.createMatch(m.user_team))
@@ -109,7 +161,6 @@ export default function Page() {
   const quit = useCallback(() => {
     setPaused(false);
     setConfirmingSkip(false);
-    skipRef.current = false;
     setMatch(null);
     setError(null);
   }, []);
@@ -127,78 +178,24 @@ export default function Page() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // A key that stays constant for the whole of a computer innings, so the
-  // auto-play effect below runs exactly once per such innings (and not again
-  // every time we setMatch after a ball).
-  const activeInn = match ? currentInnings(match) : null;
-  const computerInningsKey =
-    match &&
-    activeInn &&
-    (match.phase === "innings1" || match.phase === "innings2") &&
-    !activeInn.complete &&
-    activeInn.batting !== match.user_team
-      ? `${match.id}:${match.innings.length}`
-      : null;
-
-  // Play out the computer's innings automatically, one ball at a time.
-  useEffect(() => {
-    if (!computerInningsKey) return;
-    let cancelled = false;
-    (async () => {
-      let state = matchRef.current!;
-      setBusy(true);
-      try {
-        while (!cancelled) {
-          const inn = currentInnings(state);
-          if (!inn || inn.complete || inn.batting === state.user_team) break;
-          // Skip: fast-forward the rest of this (opponent's) innings at once.
-          if (skipRef.current) {
-            skipRef.current = false;
-            const done = await run(() => api.simulate(state.id));
-            if (cancelled) break;
-            state = done;
-            setMatch(done);
-            break;
-          }
-          // Pause: hold here until resumed (or skipped, or cancelled).
-          if (pausedRef.current) {
-            await new Promise((r) => setTimeout(r, 150));
-            continue;
-          }
-          await run(() => api.delivery(state.id));
-          if (cancelled) break;
-          const next = await run(() => api.play(state.id, null, "straight"));
-          if (cancelled) break;
-          if (next.last_ball) {
-            // The outcome is known; play the whole ball (run-up → shot → result).
-            await stadium.current?.replay(next.last_ball);
-            if (cancelled) break; // a restart/quit may have landed during the replay
-            setResultSeq((s) => s + 1);
-          }
-          state = next;
-          setMatch(next);
-          await new Promise((r) => setTimeout(r, 350));
-        }
-      } catch {
-        /* surfaced via setError */
-      } finally {
-        // Always clear busy when the loop exits — including when the innings
-        // ends and this effect is cancelled — so the innings-break button and
-        // the next innings' controls are not left disabled.
-        setBusy(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [computerInningsKey, run]);
-
-  // Global arrow keys to aim while batting.
+  // Global arrow keys: aim the shot while batting, shape the ball while bowling.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "ArrowLeft") setAim("leg");
-      else if (e.key === "ArrowRight") setAim("off");
-      else if (e.key === "ArrowUp") setAim("straight");
+      const m = matchRef.current;
+      if (!m) return;
+      const inn = currentInnings(m);
+      const inPlay = m.phase === "innings1" || m.phase === "innings2";
+      const bowling = !!inn && !inn.complete && inPlay && inn.batting !== m.user_team;
+      if (bowling) {
+        if (e.key === "ArrowLeft") setBowlSwing("outswing");
+        else if (e.key === "ArrowRight") setBowlSwing("inswing");
+        else if (e.key === "ArrowUp") setBowlSwing("straight");
+        else if (e.key === "ArrowDown") setBowlSwing("reverse");
+      } else {
+        if (e.key === "ArrowLeft") setAim("leg");
+        else if (e.key === "ArrowRight") setAim("off");
+        else if (e.key === "ArrowUp") setAim("straight");
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -290,7 +287,13 @@ export default function Page() {
           setAim={setAim}
           busy={busy}
           userBatting={!!userBatting}
+          userBowling={userBowling}
+          bowlSwing={bowlSwing}
+          setBowlSwing={setBowlSwing}
+          bowlLength={bowlLength}
+          setBowlLength={setBowlLength}
           onBowl={playBall}
+          onBowlBall={bowlBall}
           onToss={(c) => run(() => api.toss(match.id, c)).then(setMatch)}
           onElect={(d) => run(() => api.elect(match.id, d)).then(setMatch)}
           onStartMatch={() => run(() => api.startMatch(match.id)).then(setMatch)}
@@ -311,14 +314,20 @@ function Controls(props: {
   setAim: (d: Direction) => void;
   busy: boolean;
   userBatting: boolean;
+  userBowling: boolean;
+  bowlSwing: Swing;
+  setBowlSwing: (s: Swing) => void;
+  bowlLength: Length;
+  setBowlLength: (l: Length) => void;
   onBowl: () => void;
+  onBowlBall: () => void;
   onToss: (c: CoinSide) => Promise<unknown> | void;
   onElect: (d: TossChoice) => void;
   onStartMatch: () => void;
   onNextInnings: () => void;
   onPlayAgain: () => void;
 }) {
-  const { match, aim, setAim, busy, userBatting, onBowl } = props;
+  const { match, aim, setAim, busy, userBatting, userBowling, onBowl } = props;
 
   if (match.phase === "toss" || match.phase === "elect" || match.phase === "toss_result") {
     return (
@@ -388,7 +397,21 @@ function Controls(props: {
     );
   }
 
-  // In play.
+  // In play, bowling: the user shapes each ball.
+  if (userBowling) {
+    return (
+      <BowlingControls
+        swing={props.bowlSwing}
+        setSwing={props.setBowlSwing}
+        length={props.bowlLength}
+        setLength={props.setBowlLength}
+        busy={busy}
+        onBowl={props.onBowlBall}
+      />
+    );
+  }
+
+  // In play but neither batting nor bowling (shouldn't normally happen).
   if (!userBatting) {
     return (
       <Panel>
@@ -430,6 +453,73 @@ function Controls(props: {
       <p className="text-center text-xs text-white/50">
         Pick where to hit, press <b>Bowl</b>, then tap <b>SPACE</b> (or the pitch) as the ball
         arrives. Time it right for a boundary.
+      </p>
+    </Panel>
+  );
+}
+
+function BowlingControls({
+  swing,
+  setSwing,
+  length,
+  setLength,
+  busy,
+  onBowl,
+}: {
+  swing: Swing;
+  setSwing: (s: Swing) => void;
+  length: Length;
+  setLength: (l: Length) => void;
+  busy: boolean;
+  onBowl: () => void;
+}) {
+  return (
+    <Panel>
+      <div className="flex flex-col gap-2">
+        <div>
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-white/50">Length</p>
+          <div className="flex gap-1.5">
+            {LENGTHS.map((l) => (
+              <button
+                key={l.value}
+                onClick={() => setLength(l.value)}
+                className={`flex-1 rounded-lg px-2 py-2 text-xs font-semibold transition ${
+                  length === l.value ? `${l.color} text-black ring-2 ring-white/70` : "bg-white/10 text-white/80 hover:bg-white/20"
+                }`}
+              >
+                {l.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div>
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-white/50">Swing</p>
+          <div className="flex gap-1.5">
+            {SWINGS.map((s) => (
+              <button
+                key={s.value}
+                onClick={() => setSwing(s.value)}
+                className={`flex-1 rounded-lg px-2 py-2 text-xs font-semibold transition ${
+                  swing === s.value ? "bg-white text-slate-900" : "bg-white/10 text-white/80 hover:bg-white/20"
+                }`}
+              >
+                {s.key && <span className="mr-1 opacity-60">{s.key}</span>}
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <button
+        onClick={onBowl}
+        disabled={busy}
+        className="w-full rounded-lg bg-green-600 px-6 py-3 font-bold text-white shadow-lg transition hover:bg-green-500 disabled:opacity-50"
+      >
+        {busy ? "…" : "Bowl ⚾"}
+      </button>
+      <p className="text-center text-xs text-white/50">
+        Pick a <b>length</b> and <b>swing</b> (arrow keys: ← out, → in, ↑ straight, ↓ reverse), then{" "}
+        <b>Bowl</b>. The coloured ring shows where it will pitch.
       </p>
     </Panel>
   );

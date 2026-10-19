@@ -14,7 +14,10 @@ Phase = Literal["toss", "elect", "toss_result", "innings1", "innings_break", "in
 TossChoice = Literal["bat", "bowl"]
 DeliveryKind = Literal["legal", "wide", "no_ball"]
 Line = Literal["wide_leg", "leg", "stumps", "off", "wide_off"]
-Length = Literal["yorker", "full", "good", "short"]
+Length = Literal["bouncer", "short", "good", "full", "yorker"]
+# How the bowler shapes the ball. "straight" = no help; in/out swing; reverse
+# swings late; slower is an off-pace ball. Chosen by the user when bowling.
+Swing = Literal["straight", "inswing", "outswing", "reverse", "slower"]
 Contact = Literal["none", "edge", "mistimed", "good", "perfect"]
 ExtraType = Literal["wide", "no_ball", "bye", "leg_bye"]
 Direction = Literal["leg", "straight", "off"]
@@ -102,6 +105,7 @@ class Delivery(BaseModel):
     length: Length
     speed_kph: int
     free_hit: bool
+    swing: Swing = "straight"
 
 
 class Wicket(BaseModel):
@@ -167,6 +171,12 @@ class TossRequest(BaseModel):
 
 class ElectRequest(BaseModel):
     decision: TossChoice
+
+
+class BowlRequest(BaseModel):
+    # The user's bowling choices when they are the bowling side.
+    swing: Swing = "straight"
+    length: Length = "good"
 
 
 class PlayRequest(BaseModel):

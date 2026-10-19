@@ -13,6 +13,7 @@ import {
   drawStumps,
   incomingPath,
   outgoingPath,
+  pitchSpot,
 } from "@/lib/scene/ball";
 import {
   BOWLER_Y,
@@ -313,6 +314,37 @@ function isSpinner(m: MatchState): boolean {
   if (!inn) return false;
   const name = inn.bowlers[inn.current_bowler]?.name;
   return m.teams[inn.bowling].players.find((p) => p.name === name)?.bowling === "spin";
+}
+
+// A target ring on the pitch showing where the ball will pitch, coloured by length.
+const LEN_COLOR: Record<Delivery["length"], string> = {
+  bouncer: "#f87171",
+  short: "#fb923c",
+  good: "#4ade80",
+  full: "#38bdf8",
+  yorker: "#facc15",
+};
+
+function drawPitchMarker(ctx: CanvasRenderingContext2D, delivery: Delivery, alpha: number) {
+  const spot = pitchSpot(delivery);
+  if (!inFront(spot.y, 1)) return;
+  const p = project(spot.x, spot.y, 0);
+  const rx = Math.max(3, 0.6 * p.ppm);
+  const ry = Math.max(1.2, rx * 0.42);
+  const color = LEN_COLOR[delivery.length] ?? "#ffffff";
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.globalAlpha = alpha * 0.26;
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1.4, 0.05 * p.ppm);
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
 }
 
 // --- the component ---------------------------------------------------------------------------
@@ -632,6 +664,14 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
       // --- draw ----------------------------------------------------------------------------
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.drawImage(backdrop, 0, 0, DESIGN_W, DESIGN_H);
+
+      // Length marker on the pitch during the run-up and flight.
+      if (a.kind === "delivery") {
+        const runP = clamp((t - a.start) / Math.max(1, a.release - a.start), 0, 1);
+        const flightP = (t - a.release) / a.flight;
+        const mAlpha = flightP > 0.9 ? Math.max(0, 1 - (flightP - 0.9) * 5) : clamp(runP * 1.5, 0, 1);
+        if (mAlpha > 0.02) drawPitchMarker(ctx, a.delivery, 0.85 * mAlpha);
+      }
 
       const flash = sc.flash && t >= sc.flash.from && t < sc.flash.until ? sc.flash : null;
       const team = m.teams[batting].name.toUpperCase();

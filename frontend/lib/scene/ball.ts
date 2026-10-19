@@ -17,14 +17,36 @@ const LINE_X: Record<Delivery["line"], number> = {
   wide_off: -1.24,
   wide_leg: 1.24,
 };
-const ARRIVE_Z: Record<Delivery["length"], number> = { yorker: 0.12, full: 0.42, good: 0.72, short: 1.25 };
+const ARRIVE_Z: Record<Delivery["length"], number> = {
+  yorker: 0.12,
+  full: 0.42,
+  good: 0.72,
+  short: 1.25,
+  bouncer: 1.78,
+};
 // Lengths bounce progressively further from the striker (toward the bowler, −y).
 const BOUNCE_Y: Record<Delivery["length"], number | null> = {
   yorker: null,
   full: STRIKER_Y - 3.6,
   good: STRIKER_Y - 6.6,
   short: STRIKER_Y - 10.5,
+  bouncer: STRIKER_Y - 13.2,
 };
+// How far the ball drifts sideways in the air (metres by the time it arrives).
+// Off side is −x here, leg side is +x.
+const SWING_DRIFT: Record<Delivery["swing"], number> = {
+  straight: 0,
+  inswing: 0.5,
+  outswing: -0.5,
+  reverse: 0.62,
+  slower: -0.12,
+};
+
+/** Where a delivery pitches (for the on-pitch length marker). */
+export function pitchSpot(d: Delivery): { x: number; y: number } {
+  const by = BOUNCE_Y[d.length];
+  return { x: LINE_X[d.line], y: by === null ? CONTACT_Y + 0.3 : by };
+}
 
 export interface Incoming {
   at: (p: number) => V3; // p = 0 at release, 1 at the bat (can run past 1)
@@ -38,8 +60,10 @@ export function incomingPath(d: Delivery, release: V3, spin: boolean): Incoming 
   const loop = spin ? 1.5 : 0.3; // spinners flight it up and dip it
   const rise = arrive[2] * 0.9;
 
+  const drift = SWING_DRIFT[d.swing] ?? 0;
   const at = (p: number): V3 => {
-    const x = lerp(release[0], arrive[0], p);
+    // Swing bends the line across, accelerating late (quadratic).
+    const x = lerp(release[0], arrive[0], p) + drift * p * p;
     const y = lerp(release[1], arrive[1], p);
     let z: number;
     if (p <= pb) {
