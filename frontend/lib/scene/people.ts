@@ -382,7 +382,9 @@ export const UMPIRE_KIT: Kit = {
   helmet: "#f5f5f4", cap: "#f5f5f4", grip: "#000", sticker: "#000",
 };
 
-const SKIN = "#a06a44";
+const SKIN = "#a6704a";
+const SKIN_SHADE = "#7c4f30";
+const HAIR = "#241812";
 const PAD = "#f6f7f9";
 const PAD_SHADE = "#cfd4dc";
 
@@ -722,6 +724,57 @@ function drawBat(ctx: CanvasRenderingContext2D, top: V3, tip: V3, kit: Kit, big:
   }
 }
 
+/** Eyes, brows and an optional mouth on a head turned toward the camera. */
+function drawFace(ctx: CanvasRenderingContext2D, c: Screen, r: number, ox: number, oy: number, mouth: boolean) {
+  const fl = Math.hypot(ox, oy) || 1e-4;
+  const fx = ox / fl;
+  const fy = oy / fl; // toward the face front, on screen
+  const px = -fy;
+  const py = fx; // across the face
+  const sideOn = Math.min(1, fl / (r * 0.7));
+  const sep = r * 0.37 * (1 - 0.4 * sideOn);
+  const fwd = r * 0.26 * sideOn;
+  const up = -r * 0.06;
+  for (const s of [-1, 1] as const) {
+    const ex = c.x + fx * fwd + px * sep * s;
+    const ey = c.y + fy * fwd + py * sep * s + up;
+    ctx.fillStyle = "#f4ebe1";
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, r * 0.22, r * 0.15, Math.atan2(py, px), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#17110c";
+    ctx.beginPath();
+    ctx.arc(ex + fx * r * 0.06, ey, r * 0.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = HAIR;
+  ctx.lineCap = "round";
+  ctx.lineWidth = Math.max(0.6, r * 0.1);
+  ctx.beginPath();
+  ctx.moveTo(c.x + fx * fwd - px * sep * 1.35, c.y + fy * fwd - py * sep * 1.35 + up - r * 0.27);
+  ctx.lineTo(c.x + fx * fwd + px * sep * 1.35, c.y + fy * fwd + py * sep * 1.35 + up - r * 0.27);
+  ctx.stroke();
+  if (mouth) {
+    ctx.strokeStyle = SKIN_SHADE;
+    ctx.lineWidth = Math.max(0.5, r * 0.08);
+    ctx.beginPath();
+    ctx.moveTo(c.x + fx * r * 0.52 - px * r * 0.17, c.y + fy * r * 0.52 - py * r * 0.17 + r * 0.14);
+    ctx.lineTo(c.x + fx * r * 0.52 + px * r * 0.17, c.y + fy * r * 0.52 + py * r * 0.17 + r * 0.14);
+    ctx.stroke();
+  }
+}
+
+/** A dark head of hair over the crown, pushed toward the back of the head. */
+function drawHair(ctx: CanvasRenderingContext2D, c: Screen, r: number, ox: number, oy: number) {
+  const fl = Math.hypot(ox, oy) || 1e-4;
+  const bx = -ox / fl;
+  const by = -oy / fl; // toward the back of the head
+  ctx.fillStyle = HAIR;
+  ctx.beginPath();
+  ctx.ellipse(c.x + bx * r * 0.2, c.y + by * r * 0.2 - r * 0.14, r * 0.95, r * 0.9, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 function drawHead(ctx: CanvasRenderingContext2D, f: Figure, w: W, S: Record<Joint, Screen>) {
   const head = w.head;
   const c = S.head;
@@ -733,6 +786,7 @@ function drawHead(ctx: CanvasRenderingContext2D, f: Figure, w: W, S: Record<Join
   const ox = fp.x - c.x;
   const oy = fp.y - c.y;
   const r = Math.max(1.4, 0.118 * c.ppm);
+  const big = c.ppm > 20; // close enough to draw features
 
   if (f.gear === "bat") {
     const grille = () => {
@@ -747,7 +801,6 @@ function drawHead(ctx: CanvasRenderingContext2D, f: Figure, w: W, S: Record<Join
         ctx.stroke();
       }
     };
-    if (away) grille();
     // Shell with a glossy highlight.
     const g = ctx.createRadialGradient(c.x - r * 0.35, c.y - r * 0.45, r * 0.1, c.x, c.y, r * 1.1);
     g.addColorStop(0, shade(f.kit.helmet, 0.45));
@@ -775,16 +828,33 @@ function drawHead(ctx: CanvasRenderingContext2D, f: Figure, w: W, S: Record<Join
       ctx.arc(c.x, c.y + r * 0.1, r * 0.82, Math.PI * 1.15, Math.PI * 1.85);
       ctx.stroke();
     } else {
+      // The player's face in the grille opening, then the bars over it.
+      ctx.fillStyle = SKIN;
+      ctx.beginPath();
+      ctx.ellipse(c.x + ox * 0.28, c.y + oy * 0.28 + r * 0.14, r * 0.6, r * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (big) drawFace(ctx, c, r * 0.92, ox, oy, false);
       grille();
     }
     return;
   }
 
-  // Face (skin), then cap or umpire's hat.
+  // Bare head: skin, hair, a face toward the camera, then a cap or hat.
   ctx.fillStyle = SKIN;
   ctx.beginPath();
   ctx.arc(c.x, c.y, r * 0.92, 0, Math.PI * 2);
   ctx.fill();
+  drawHair(ctx, c, r, ox, oy);
+  if (!away) {
+    // Re-expose the face below the hairline.
+    const fl = Math.hypot(ox, oy) || 1e-4;
+    ctx.fillStyle = SKIN;
+    ctx.beginPath();
+    ctx.ellipse(c.x + (ox / fl) * r * 0.16, c.y + (oy / fl) * r * 0.16 + r * 0.18, r * 0.62, r * 0.66, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (big) drawFace(ctx, c, r, ox, oy, true);
+  }
+
   if (f.gear === "umpire") {
     ctx.fillStyle = "#f5f5f4";
     ctx.beginPath();
@@ -795,6 +865,7 @@ function drawHead(ctx: CanvasRenderingContext2D, f: Figure, w: W, S: Record<Join
     ctx.fill();
     return;
   }
+  // Team cap.
   ctx.fillStyle = f.kit.cap;
   ctx.beginPath();
   ctx.arc(c.x, c.y - r * 0.15, r * 0.95, Math.PI * 1.02, Math.PI * 1.98);

@@ -52,7 +52,6 @@ export default function Page() {
   const stadium = useRef<StadiumHandle>(null);
   const aimRef = useRef<Direction>(aim);
   const matchRef = useRef<MatchState | null>(match);
-  const pausedRef = useRef(false);
   const bowlSwingRef = useRef<Swing>(bowlSwing);
   const bowlLengthRef = useRef<Length>(bowlLength);
   useEffect(() => {
@@ -61,9 +60,6 @@ export default function Page() {
   useEffect(() => {
     matchRef.current = match;
   }, [match]);
-  useEffect(() => {
-    pausedRef.current = paused;
-  }, [paused]);
   useEffect(() => {
     bowlSwingRef.current = bowlSwing;
   }, [bowlSwing]);
