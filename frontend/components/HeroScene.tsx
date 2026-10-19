@@ -56,7 +56,7 @@ const FOLLOW_END = { x: 1.9, y: BOWLER_Y + 3.6 };
 const UP_THE_PITCH = Math.PI / 2; // the bowler faces the far striker
 const FACE_BOWLER = Math.PI; // the striker faces back down at the bowler and camera
 
-const DELIVERY: Delivery = { kind: "legal", line: "stumps", length: "good", speed_kph: 134, free_hit: false };
+const DELIVERY: Delivery = { kind: "legal", line: "stumps", length: "good", speed_kph: 134, free_hit: false, swing: "straight" };
 const SHOT_CYCLE: ("off" | "straight" | "leg")[] = ["off", "straight", "leg", "off"];
 const SIX_ANGLE: Record<"off" | "straight" | "leg", number> = { off: 54, straight: 4, leg: -52 };
 
