@@ -16,6 +16,7 @@ from .models import (
     Direction,
     ExtraType,
     Innings,
+    Line,
     MatchState,
     Shot,
     TeamCode,
