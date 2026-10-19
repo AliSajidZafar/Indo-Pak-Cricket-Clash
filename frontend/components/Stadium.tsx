@@ -78,7 +78,14 @@ interface Props {
 type Spot = { x: number; y: number };
 
 const HOME: Spot = { x: -0.34, y: STRIKER_Y - 1.0 }; // striker, guard in front of the stumps
-const NS_HOME: Spot = { x: -1.35, y: BOWLER_Y + 1.05 }; // non-striker, backing up toward the striker
+const NS_HOME: Spot = { x: -2.5, y: BOWLER_Y + 1.05 }; // non-striker, backing up off to the side
+// Behind the far striker: the keeper (back for pace, up for spin) and a slip cordon.
+const KEEPER_PACE: Spot = { x: 0.3, y: STRIKER_Y + 8.5 };
+const KEEPER_SPIN: Spot = { x: 0.3, y: STRIKER_Y + 1.7 };
+const SLIPS: Spot[] = [
+  { x: -1.3, y: STRIKER_Y + 8.9 },
+  { x: -2.5, y: STRIKER_Y + 9.6 },
+];
 const UMPIRE_AT: Spot = { x: -0.15, y: BOWLER_Y - 1.75 };
 const RELEASE_AT: Spot = { x: 0.57, y: BOWLER_Y + 0.85 };
 const FOLLOW_END: Spot = { x: 1.9, y: BOWLER_Y + 3.6 };
@@ -639,10 +646,15 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
       fireworks.draw(ctx, t);
 
       const strikerName = inn ? inn.batters[inn.striker]?.name : undefined;
+      const keeperAt = isSpinner(m) ? KEEPER_SPIN : KEEPER_PACE;
+      const keeperLook: V3 = ball ?? [0, BOWLER_Y, 1];
       const figures: Figure[] = [
         { pose: umpire, x: UMPIRE_AT.x, y: UMPIRE_AT.y, yaw: UP_THE_PITCH, kit: UMPIRE_KIT, gear: "umpire", look: [0, STRIKER_Y, 1] },
         { ...bowler, kit: bowlKit, gear: "field", look: ball ?? [0, STRIKER_Y, 1] },
         { ...nonStriker, kit: batKit, gear: "bat", look: [0, STRIKER_Y, 1.2] },
+        // Keeper and slip cordon behind the far striker.
+        { pose: READY, x: keeperAt.x, y: keeperAt.y, yaw: DOWN_THE_PITCH, kit: bowlKit, gear: "field", look: keeperLook },
+        ...SLIPS.map((s): Figure => ({ pose: READY, x: s.x, y: s.y, yaw: DOWN_THE_PITCH, kit: bowlKit, gear: "field", look: keeperLook })),
         ...fielders,
         {
           ...striker,
@@ -683,13 +695,13 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
   }, []);
 
   return (
-    <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-[#0a1236] ring-1 ring-white/10 shadow-2xl">
+    <div className="relative h-full w-full overflow-hidden bg-[#0a1236]">
       <canvas
         ref={canvasRef}
         width={DESIGN_W}
         height={DESIGN_H}
         onPointerDown={() => interactive && swing()}
-        className="block h-full max-h-full w-full cursor-pointer object-contain touch-none"
+        className="block h-full w-full cursor-pointer object-cover touch-none"
       />
     </div>
   );

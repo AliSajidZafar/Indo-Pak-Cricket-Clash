@@ -211,46 +211,57 @@ export default function Page() {
   const opponentBatting = !!inn && !inn.complete && inn.batting !== match.user_team;
 
   return (
-    <main className="mx-auto flex h-[100dvh] w-full max-w-5xl flex-col gap-2 px-3 py-2 sm:px-4 sm:py-3">
-      <header className="flex shrink-0 items-center justify-between">
-        <h1 className="text-lg font-black tracking-tight text-white">
-          <span className="text-blue-400">India</span>
-          <span className="mx-1.5 text-white/40">vs</span>
-          <span className="text-green-400">Pakistan</span>
-        </h1>
-        <span className="rounded-full bg-white/10 px-3 py-1 text-xs text-white/70">
-          You play as {match.teams[match.user_team].name} · {match.overs_per_innings} overs
-        </span>
-      </header>
-
+    <main className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#06091a] text-white">
+      {/* The stadium grows to fill everything above the control bar. */}
       <div className="relative min-h-0 flex-1">
         {/* interactive follows whose innings it is (and is off while paused) —
-            NOT `busy`, which is true for the whole delivery and would disable
-            the swing mid-ball. */}
-        <Stadium ref={stadium} match={match} aim={aim} interactive={!!userBatting && !paused} />
+            NOT `busy`, which is true for the whole delivery. */}
+        <div className="absolute inset-0">
+          <Stadium ref={stadium} match={match} aim={aim} interactive={!!userBatting && !paused} />
+        </div>
+
         <Banner result={match.last_ball} seq={resultSeq} />
-        {match.free_hit && match.phase !== "finished" && (
-          <span className="absolute left-3 top-3 z-10 animate-pulse rounded-full bg-fuchsia-600 px-3 py-1 text-xs font-bold text-white shadow-lg">
-            FREE HIT
-          </span>
+
+        {/* Top strip: matchup, free-hit flag, pause and skip. */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-between p-3">
+          <h1 className="rounded-full bg-black/45 px-3 py-1.5 text-sm font-black tracking-tight ring-1 ring-white/10 backdrop-blur">
+            <span className="text-blue-300">India</span>
+            <span className="mx-1 text-white/40">v</span>
+            <span className="text-green-300">Pakistan</span>
+          </h1>
+          <div className="flex items-center gap-2">
+            {match.free_hit && match.phase !== "finished" && (
+              <span className="animate-pulse rounded-full bg-fuchsia-600 px-3 py-1.5 text-xs font-bold shadow-lg">
+                FREE HIT
+              </span>
+            )}
+            {inPlay && opponentBatting && !paused && (
+              <button
+                onClick={requestSkip}
+                className="pointer-events-auto flex items-center gap-1.5 rounded-full bg-amber-500/90 px-3 py-1.5 text-xs font-bold text-black ring-1 ring-black/10 backdrop-blur transition hover:bg-amber-400"
+              >
+                Skip ▶▶
+              </button>
+            )}
+            {inPlay && !paused && (
+              <button
+                onClick={() => setPaused(true)}
+                aria-label="Pause"
+                className="pointer-events-auto flex items-center gap-1.5 rounded-full bg-black/50 px-3 py-1.5 text-xs font-semibold ring-1 ring-white/20 backdrop-blur transition hover:bg-black/70"
+              >
+                <span className="text-sm leading-none">❚❚</span> Pause
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Score bug, floating just under the top strip. */}
+        {inn && match.phase !== "finished" && (
+          <div className="pointer-events-none absolute inset-x-0 top-14 z-10 mx-auto w-full max-w-3xl px-3">
+            <Scorecard match={match} innings={inn} />
+          </div>
         )}
-        {inPlay && !paused && (
-          <button
-            onClick={() => setPaused(true)}
-            aria-label="Pause"
-            className="absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-full bg-black/45 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/20 backdrop-blur transition hover:bg-black/70"
-          >
-            <span className="text-sm leading-none">❚❚</span> Pause
-          </button>
-        )}
-        {inPlay && opponentBatting && !paused && (
-          <button
-            onClick={requestSkip}
-            className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5 rounded-full bg-amber-500/90 px-3 py-1.5 text-xs font-bold text-black ring-1 ring-black/10 backdrop-blur transition hover:bg-amber-400"
-          >
-            Skip innings ▶▶
-          </button>
-        )}
+
         <PauseMenu
           open={paused}
           match={match}
@@ -271,13 +282,8 @@ export default function Page() {
         />
       </div>
 
-      {inn && match.phase !== "finished" && (
-        <div className="shrink-0">
-          <Scorecard match={match} innings={inn} />
-        </div>
-      )}
-
-      <div className="shrink-0">
+      {/* Solid control bar beneath the stadium. */}
+      <div className="z-10 mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2 px-2 pb-2 sm:px-3 sm:pb-3">
         <Controls
           match={match}
           aim={aim}
@@ -291,13 +297,10 @@ export default function Page() {
           onNextInnings={() => run(() => api.nextInnings(match.id)).then(setMatch)}
           onPlayAgain={() => setMatch(null)}
         />
+        {error && (
+          <p className="rounded-lg bg-red-500/15 px-3 py-2 text-center text-sm text-red-200">{error}</p>
+        )}
       </div>
-
-      {error && (
-        <p className="shrink-0 rounded-lg bg-red-500/15 px-3 py-2 text-center text-sm text-red-200">
-          {error}
-        </p>
-      )}
     </main>
   );
 }

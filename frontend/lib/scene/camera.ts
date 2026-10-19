@@ -14,10 +14,11 @@ export const BOWLER_Y = -10.06; // bowler's stumps — the near end, by the came
 export const CREASE = 1.22; // popping crease, in front of each set of stumps
 export const PITCH_HALF_W = 1.525;
 
-// The bowler's-end camera: a few metres behind the bowler's stumps, raised so the
-// whole ground opens up beyond the striker down the other end.
-export const CAM = { x: 0, y: BOWLER_Y - 6.8, z: 4.9 };
-const FOCAL = 520;
+// The bowler's-end camera: set well back and high behind the bowler's stumps with
+// a long (telephoto) lens — the broadcast look. Standing back compresses the
+// pitch so the far striker still reads at a good size.
+export const CAM = { x: 0, y: BOWLER_Y - 11, z: 6.4 };
+const FOCAL = 850;
 export const HORIZON = 160;
 const CX = DESIGN_W / 2;
 const NEAR = 0.5;
