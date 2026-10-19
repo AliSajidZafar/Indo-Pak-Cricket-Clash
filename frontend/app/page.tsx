@@ -440,14 +440,33 @@ function Panel({ children }: { children: React.ReactNode }) {
   );
 }
 
-// A spinning gold coin; shows the result face once it settles.
+// A plain two-faced tossing coin: a flat metal disc stamped H on one side and T
+// on the other. It tumbles while the toss is decided, then settles on `face`.
 function Coin({ spinning, face }: { spinning: boolean; face?: string }) {
   return (
+    <div className="mx-auto [perspective:700px]">
+      <div
+        className="relative h-20 w-20 [transform-style:preserve-3d] transition-transform duration-300"
+        style={
+          spinning
+            ? { animation: "coinflip 0.5s linear infinite" }
+            : { transform: `rotateX(${face === "T" ? 180 : 0}deg)` }
+        }
+      >
+        <CoinFace label="H" />
+        <CoinFace label="T" back />
+      </div>
+    </div>
+  );
+}
+
+function CoinFace({ label, back }: { label: string; back?: boolean }) {
+  return (
     <div
-      className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-gradient-to-br from-amber-200 via-yellow-400 to-amber-600 text-2xl font-black text-amber-900 shadow-[0_6px_16px_rgba(0,0,0,0.4)] ring-2 ring-amber-200/60"
-      style={spinning ? { animation: "coinflip 0.45s linear infinite" } : undefined}
+      className="absolute inset-0 grid place-items-center rounded-full bg-gradient-to-b from-amber-200 to-amber-400 text-3xl font-black tracking-tight text-amber-900 ring-4 ring-amber-500/70 shadow-[0_6px_18px_rgba(0,0,0,0.45)] [backface-visibility:hidden]"
+      style={back ? { transform: "rotateX(180deg)" } : undefined}
     >
-      {spinning ? "" : (face ?? "🪙")}
+      {label}
     </div>
   );
 }

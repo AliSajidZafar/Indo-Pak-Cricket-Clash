@@ -1,21 +1,22 @@
-// Camera and world geometry for the view from behind the striker.
+// Camera and world geometry for the broadcast view from the bowler's end.
 //
-// World units are metres. x runs across the ground (+ = off side, which is the
-// right of the screen for our right-handed striker), y runs down the pitch away
-// from the camera, and z is height. The middle of the pitch is the origin.
+// World units are metres. x runs across the ground, y runs down the pitch, and z
+// is height. The middle of the pitch is the origin. The camera sits behind the
+// bowler's stumps (the NEAR end) looking up the pitch at the striker (the FAR
+// end) — the classic bowler's-arm broadcast angle.
 
 export const DESIGN_W = 960;
 export const DESIGN_H = 600;
 
 export const R = 68; // boundary radius, from the middle of the pitch
-export const STRIKER_Y = -10.06; // striker's stumps (the pitch is 20.12 m long)
-export const BOWLER_Y = 10.06; // bowler's stumps
+export const STRIKER_Y = 10.06; // striker's stumps — the far end (pitch is 20.12 m)
+export const BOWLER_Y = -10.06; // bowler's stumps — the near end, by the camera
 export const CREASE = 1.22; // popping crease, in front of each set of stumps
 export const PITCH_HALF_W = 1.525;
 
-// A keeper's-eye camera: a few metres behind the stumps, raised so the whole
-// ground opens up beyond the batsman.
-export const CAM = { x: 0, y: STRIKER_Y - 6.8, z: 4.9 };
+// The bowler's-end camera: a few metres behind the bowler's stumps, raised so the
+// whole ground opens up beyond the striker down the other end.
+export const CAM = { x: 0, y: BOWLER_Y - 6.8, z: 4.9 };
 const FOCAL = 520;
 export const HORIZON = 160;
 const CX = DESIGN_W / 2;
@@ -48,10 +49,12 @@ export function ring(radius: number, thetaDeg: number, z = 0): V3 {
   return [radius * Math.sin(a), radius * Math.cos(a), z];
 }
 
-/** A field position (angle in degrees, distance as a fraction of R) to world xy. */
+/** A field position (angle in degrees, distance as a fraction of R) to world xy.
+ * From the bowler's end, "straight" (0°) is down the ground toward the camera and
+ * the shot directions mirror the striker, who now faces us — so both axes flip. */
 export function fieldToWorld(angleDeg: number, distance: number): { x: number; y: number } {
-  const [x, y] = ring(distance * R, angleDeg);
-  return { x, y };
+  const a = (angleDeg * Math.PI) / 180;
+  return { x: -distance * R * Math.sin(a), y: -distance * R * Math.cos(a) };
 }
 
 // Two floodlight towers stand at each end of the ground. Every player throws a

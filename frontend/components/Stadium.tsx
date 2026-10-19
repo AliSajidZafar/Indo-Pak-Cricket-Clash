@@ -77,16 +77,18 @@ interface Props {
 
 type Spot = { x: number; y: number };
 
-const HOME: Spot = { x: -0.34, y: STRIKER_Y + 1.0 }; // striker, guard on leg stump
-const NS_HOME: Spot = { x: -1.35, y: BOWLER_Y - 1.05 }; // non-striker, backing up
-const UMPIRE_AT: Spot = { x: -0.15, y: BOWLER_Y + 1.75 };
-const RELEASE_AT: Spot = { x: 0.57, y: BOWLER_Y - 0.85 };
-const FOLLOW_END: Spot = { x: 1.9, y: BOWLER_Y - 3.6 };
-const MARKS = { pace: { x: 1.75, y: BOWLER_Y + 14 }, spin: { x: 1.0, y: BOWLER_Y + 5.2 } };
+const HOME: Spot = { x: -0.34, y: STRIKER_Y - 1.0 }; // striker, guard in front of the stumps
+const NS_HOME: Spot = { x: -1.35, y: BOWLER_Y + 1.05 }; // non-striker, backing up toward the striker
+const UMPIRE_AT: Spot = { x: -0.15, y: BOWLER_Y - 1.75 };
+const RELEASE_AT: Spot = { x: 0.57, y: BOWLER_Y + 0.85 };
+const FOLLOW_END: Spot = { x: 1.9, y: BOWLER_Y + 3.6 };
+const MARKS = { pace: { x: 1.75, y: BOWLER_Y - 14 }, spin: { x: 1.0, y: BOWLER_Y - 5.2 } };
 const ACTION_PRE = 330; // ms of the delivery stride before release
 const ACTION_POST = 270; // ...and after it
-const TOWARD_CAMERA = -Math.PI / 2;
-const UP_THE_PITCH = Math.PI / 2;
+// Facings (yaw: 0 = +x, π/2 = +y down the ground toward the striker).
+const UP_THE_PITCH = Math.PI / 2; // the bowler's end — run and look toward the far striker (+y)
+const DOWN_THE_PITCH = -Math.PI / 2; // toward the bowler and the camera (−y)
+const FACE_BOWLER = Math.PI; // the striker, square-on but facing back down at the bowler
 
 const SHIRT_NUMBERS: Record<string, number> = {
   "Rohit Sharma": 45, "Virat Kohli": 18, "Shubman Gill": 77, "Shreyas Iyer": 41, "KL Rahul": 1,
@@ -224,20 +226,21 @@ function ballInDelivery(a: DeliveryAnim, t: number): V3 | null {
   const incoming = (tt: number): V3 => {
     const p = (tt - a.release) / a.flight;
     if (p <= 1) return a.path.at(p);
-    // Past the bat: ease toward the stumps (a little slow-motion drama) or on to the keeper.
+    // Past the bat: ease toward the stumps (a little slow-motion drama) or on to the keeper (+y, behind the striker).
     const stumps = a.delivery.line === "stumps";
     const k = 1 - Math.exp(-(tt - perfect) / (stumps ? 170 : 260));
     const [x, y, z] = a.path.arrive;
-    return [x, lerp(y, stumps ? STRIKER_Y + 0.22 : STRIKER_Y - 2.2, k), z + (stumps ? 0 : 0.25 * k)];
+    return [x, lerp(y, stumps ? STRIKER_Y - 0.22 : STRIKER_Y + 2.2, k), z + (stumps ? 0 : 0.25 * k)];
   };
   if (a.contact && a.swungAt !== null) {
     const ct = Math.max(a.swungAt, perfect);
     if (t >= ct) {
-      // Off the bat, heading roughly where the shot was aimed until the server confirms.
+      // Off the bat, heading roughly where the shot was aimed until the server
+      // confirms — forward is −y toward the camera, off side is −x.
       const c = incoming(ct);
       const ang = a.swingDir === "leg" ? -0.8 : a.swingDir === "off" ? 0.8 : 0;
       const s = (t - ct) / 1000;
-      return [c[0] + Math.sin(ang) * 9 * s, c[1] + Math.cos(ang) * 9 * s, c[2] + 0.8 * s];
+      return [c[0] - Math.sin(ang) * 9 * s, c[1] - Math.cos(ang) * 9 * s, c[2] + 0.8 * s];
     }
   }
   return incoming(t);
@@ -249,12 +252,12 @@ function resultReadyAt(a: DeliveryAnim): number {
   return a.contact && a.swungAt !== null ? Math.max(a.swungAt, perfect) : perfect + 140;
 }
 
-const releaseY = (d: Delivery) => RELEASE_AT.y - (d.kind === "no_ball" ? 0.3 : 0); // overstepping!
+const releaseY = (d: Delivery) => RELEASE_AT.y + (d.kind === "no_ball" ? 0.3 : 0); // overstepping toward the striker
 
 function bowlerInDelivery(a: DeliveryAnim, t: number): Placed & { ballInHand: boolean; alpha: number } {
   const ry = releaseY(a.delivery);
   const actStart = a.release - ACTION_PRE;
-  const pre = { x: RELEASE_AT.x + 0.15, y: ry + 1.35 };
+  const pre = { x: RELEASE_AT.x + 0.15, y: ry - 1.35 }; // gather a stride behind the crease
   const alpha = a.fadeIn ? smooth((t - a.start) / 220) : 1;
 
   if (t < actStart) {
@@ -263,7 +266,7 @@ function bowlerInDelivery(a: DeliveryAnim, t: number): Placed & { ballInHand: bo
     const x = lerp(a.runFrom.x, pre.x, e);
     const y = lerp(a.runFrom.y, pre.y, e);
     const dist = Math.hypot(x - a.runFrom.x, y - a.runFrom.y);
-    return { pose: runPose((dist / 1.3) * Math.PI, a.spin ? 0.85 : 1.1), x, y, yaw: TOWARD_CAMERA, ballInHand: true, alpha };
+    return { pose: runPose((dist / 1.3) * Math.PI, a.spin ? 0.85 : 1.1), x, y, yaw: UP_THE_PITCH, ballInHand: true, alpha };
   }
   if (t < a.release + ACTION_POST) {
     const u = clamp((t - actStart) / (ACTION_PRE + ACTION_POST), 0, 1);
@@ -276,17 +279,17 @@ function bowlerInDelivery(a: DeliveryAnim, t: number): Placed & { ballInHand: bo
     } else {
       const k = (u - RELEASE_U) / (1 - RELEASE_U);
       x = lerp(RELEASE_AT.x, RELEASE_AT.x + 0.3, k);
-      y = lerp(ry, ry - 1.2, k);
+      y = lerp(ry, ry + 1.2, k); // stride on past the crease, up the pitch
     }
-    return { pose: bowlPose(u), x, y, yaw: TOWARD_CAMERA, ballInHand: t < a.release, alpha };
+    return { pose: bowlPose(u), x, y, yaw: UP_THE_PITCH, ballInHand: t < a.release, alpha };
   }
-  // Follow-through: jog on, peeling away from the pitch.
-  const from = { x: RELEASE_AT.x + 0.3, y: ry - 1.2 };
+  // Follow-through: jog on up the pitch, peeling away to the side.
+  const from = { x: RELEASE_AT.x + 0.3, y: ry + 1.2 };
   const s = clamp((t - a.release - ACTION_POST) / 800, 0, 1);
   const e = 1 - (1 - s) * (1 - s);
   const x = lerp(from.x, FOLLOW_END.x, e);
   const y = lerp(from.y, FOLLOW_END.y, e);
-  if (s >= 1) return { pose: STAND, x, y, yaw: TOWARD_CAMERA, ballInHand: false, alpha: 1 };
+  if (s >= 1) return { pose: STAND, x, y, yaw: UP_THE_PITCH, ballInHand: false, alpha: 1 };
   const dist = Math.hypot(x - from.x, y - from.y);
   return {
     pose: runPose((dist / 1.1) * Math.PI, lerp(1, 0.35, s)),
@@ -342,13 +345,13 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
     const spin = isSpinner(matchRef.current);
     const mark = spin ? MARKS.spin : MARKS.pace;
     const ry = releaseY(delivery);
-    // Start from wherever the bowler walked back to, if he's in his run-up; otherwise his mark.
-    const inRunUp = sc.bowler.y > ry + 3 && Math.abs(sc.bowler.x - mark.x) < 2.5;
+    // Start from wherever the bowler walked back to, if he's at his mark; otherwise his mark.
+    const inRunUp = sc.bowler.y < ry - 3 && Math.abs(sc.bowler.x - mark.x) < 2.5;
     const runFrom = inRunUp ? { ...sc.bowler } : { ...mark };
     const runDist = Math.hypot(runFrom.x - RELEASE_AT.x, runFrom.y - ry);
     const runup = clamp((runDist / (spin ? 5.5 : 11)) * 1000, 450, 1400) + ACTION_PRE;
     const flight = Math.round(165000 / delivery.speed_kph) + 320; // ~1.4s pace, ~1.7s spin
-    const releasePoint = jointAt(bowlPose(RELEASE_U), RELEASE_AT.x, ry, TOWARD_CAMERA, "rHand");
+    const releasePoint = jointAt(bowlPose(RELEASE_U), RELEASE_AT.x, ry, UP_THE_PITCH, "rHand");
     sc.stumps = { hitAt: null };
     sc.trail = [];
     return {
@@ -502,47 +505,47 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
       if (a.kind === "delivery") ball = ballInDelivery(a, t);
       else if (a.kind === "result") ball = a.path.at(Math.min(1, (t - a.start) / a.path.dur));
 
-      // --- striker
+      // --- striker (far end, facing the bowler and the camera)
       let striker: Placed;
       if (a.kind === "delivery") {
-        striker = { pose: strikerInDelivery(a, t), ...HOME, yaw: 0 };
+        striker = { pose: strikerInDelivery(a, t), ...HOME, yaw: FACE_BOWLER };
       } else if (a.kind === "result") {
         const s = (t - a.start - 260) / 1000;
         if (a.runs > 0 && s > 0) {
           const d = Math.min(9, 6.8 * s);
-          striker = { pose: withBat(runPose((d / 1.25) * Math.PI, 1)), x: HOME.x, y: HOME.y + d, yaw: UP_THE_PITCH };
+          striker = { pose: withBat(runPose((d / 1.25) * Math.PI, 1)), x: HOME.x, y: HOME.y - d, yaw: DOWN_THE_PITCH };
         } else {
           const pose = a.swungAt !== null && a.preSwing ? swingPose(a.preSwing, a.swungAt, a.swingDir, t) : a.hold;
-          striker = { pose, ...HOME, yaw: 0 };
+          striker = { pose, ...HOME, yaw: FACE_BOWLER };
         }
       } else {
         const k = smooth((t - a.since) / 450);
         const from = a.from;
         striker =
-          from && from.yaw === 0 && k < 1
-            ? { pose: blend(from.pose, BAT_STANCE, k), ...HOME, yaw: 0 }
-            : { pose: tap(BAT_STANCE, t), ...HOME, yaw: 0 };
+          from && from.yaw === FACE_BOWLER && k < 1
+            ? { pose: blend(from.pose, BAT_STANCE, k), ...HOME, yaw: FACE_BOWLER }
+            : { pose: tap(BAT_STANCE, t), ...HOME, yaw: FACE_BOWLER };
       }
       sc.lastStriker = striker;
 
-      // --- non-striker
+      // --- non-striker (bowler's end, facing up the pitch toward the striker)
       let nonStriker: Placed;
-      const backedUp = NS_HOME.y - 1.1;
+      const backedUp = NS_HOME.y + 1.1; // backs up down the pitch, toward the striker (+y)
       if (a.kind === "delivery") {
         const s = (t - a.release) / 700;
-        if (s <= 0) nonStriker = { pose: NON_STRIKER, ...NS_HOME, yaw: TOWARD_CAMERA };
+        if (s <= 0) nonStriker = { pose: NON_STRIKER, ...NS_HOME, yaw: UP_THE_PITCH };
         else if (s < 1) {
-          const y = NS_HOME.y - 1.1 * smooth(s);
-          nonStriker = { pose: withBat(runPose(((NS_HOME.y - y) / 0.7) * Math.PI, 0.4)), x: NS_HOME.x, y, yaw: TOWARD_CAMERA };
-        } else nonStriker = { pose: NON_STRIKER, x: NS_HOME.x, y: backedUp, yaw: TOWARD_CAMERA };
+          const y = NS_HOME.y + 1.1 * smooth(s);
+          nonStriker = { pose: withBat(runPose(((y - NS_HOME.y) / 0.7) * Math.PI, 0.4)), x: NS_HOME.x, y, yaw: UP_THE_PITCH };
+        } else nonStriker = { pose: NON_STRIKER, x: NS_HOME.x, y: backedUp, yaw: UP_THE_PITCH };
       } else if (a.kind === "result") {
         const s = (t - a.start - 260) / 1000;
         if (a.runs > 0 && s > 0) {
           const d = Math.min(9, 6.8 * s);
-          nonStriker = { pose: withBat(runPose((d / 1.25) * Math.PI, 1)), x: NS_HOME.x, y: backedUp - d, yaw: TOWARD_CAMERA };
-        } else nonStriker = { pose: NON_STRIKER, x: NS_HOME.x, y: backedUp, yaw: TOWARD_CAMERA };
+          nonStriker = { pose: withBat(runPose((d / 1.25) * Math.PI, 1)), x: NS_HOME.x, y: backedUp + d, yaw: UP_THE_PITCH };
+        } else nonStriker = { pose: NON_STRIKER, x: NS_HOME.x, y: backedUp, yaw: UP_THE_PITCH };
       } else {
-        nonStriker = { pose: NON_STRIKER, ...NS_HOME, yaw: TOWARD_CAMERA };
+        nonStriker = { pose: NON_STRIKER, ...NS_HOME, yaw: UP_THE_PITCH };
       }
 
       // --- bowler
@@ -553,7 +556,7 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
       } else if (a.kind === "result") {
         const r = a.result;
         const pose = r.wicket ? lift(CELEBRATE, 0.12 * Math.abs(Math.sin(t / 130))) : r.bat_runs >= 4 ? DESPAIR : STAND;
-        bowler = { pose, ...FOLLOW_END, yaw: TOWARD_CAMERA, ballInHand: false, alpha: 1 };
+        bowler = { pose, ...FOLLOW_END, yaw: UP_THE_PITCH, ballInHand: false, alpha: 1 };
         sc.bowler = { ...FOLLOW_END };
       } else {
         // Walk back to the mark for the next ball.
@@ -569,7 +572,7 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
           sc.bowlerWalk += step;
           bowler = { pose: runPose((sc.bowlerWalk / 0.9) * Math.PI, 0.5), x: b.x, y: b.y, yaw: Math.atan2(dy, dx), ballInHand: true, alpha: 1 };
         } else {
-          bowler = { pose: STAND, x: b.x, y: b.y, yaw: TOWARD_CAMERA, ballInHand: true, alpha: 1 };
+          bowler = { pose: STAND, x: b.x, y: b.y, yaw: UP_THE_PITCH, ballInHand: true, alpha: 1 };
         }
       }
 
@@ -637,7 +640,7 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
 
       const strikerName = inn ? inn.batters[inn.striker]?.name : undefined;
       const figures: Figure[] = [
-        { pose: umpire, x: UMPIRE_AT.x, y: UMPIRE_AT.y, yaw: TOWARD_CAMERA, kit: UMPIRE_KIT, gear: "umpire", look: [0, STRIKER_Y, 1] },
+        { pose: umpire, x: UMPIRE_AT.x, y: UMPIRE_AT.y, yaw: UP_THE_PITCH, kit: UMPIRE_KIT, gear: "umpire", look: [0, STRIKER_Y, 1] },
         { ...bowler, kit: bowlKit, gear: "field", look: ball ?? [0, STRIKER_Y, 1] },
         { ...nonStriker, kit: batKit, gear: "bat", look: [0, STRIKER_Y, 1.2] },
         ...fielders,

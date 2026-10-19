@@ -4,23 +4,26 @@
 import type { BallResult, Delivery } from "@/types/match";
 import { CAM, R, STRIKER_Y, type V3, clamp, fieldToWorld, inFront, lerp, project } from "./camera";
 
-/** Where the striker meets the ball (just in front of the popping crease). */
-export const CONTACT_Y = STRIKER_Y + 1.05;
+/** Where the striker meets the ball (just in front of the popping crease). The
+ * striker is at the far end, so contact is a touch nearer the bowler (−y). */
+export const CONTACT_Y = STRIKER_Y - 1.05;
 
 // Normal deliveries come down the middle of the pitch; wides pass at the edges.
+// The striker now faces the camera, so the off side is screen-left (−x).
 const LINE_X: Record<Delivery["line"], number> = {
   stumps: 0.0,
-  off: 0.16,
-  leg: -0.14,
-  wide_off: 1.24,
-  wide_leg: -1.24,
+  off: -0.16,
+  leg: 0.14,
+  wide_off: -1.24,
+  wide_leg: 1.24,
 };
 const ARRIVE_Z: Record<Delivery["length"], number> = { yorker: 0.12, full: 0.42, good: 0.72, short: 1.25 };
+// Lengths bounce progressively further from the striker (toward the bowler, −y).
 const BOUNCE_Y: Record<Delivery["length"], number | null> = {
   yorker: null,
-  full: STRIKER_Y + 3.6,
-  good: STRIKER_Y + 6.6,
-  short: STRIKER_Y + 10.5,
+  full: STRIKER_Y - 3.6,
+  good: STRIKER_Y - 6.6,
+  short: STRIKER_Y - 10.5,
 };
 
 export interface Incoming {
@@ -62,7 +65,7 @@ export interface Outgoing {
   end: V3;
 }
 
-const STUMPS_HIT: V3 = [0.02, STRIKER_Y + 0.04, 0.32];
+const STUMPS_HIT: V3 = [0.02, STRIKER_Y - 0.04, 0.32];
 
 export function outgoingPath(res: BallResult, from: V3): Outgoing {
   const shot = res.shot;
@@ -97,7 +100,7 @@ export function outgoingPath(res: BallResult, from: V3): Outgoing {
   }
 
   if (hitsStumps) {
-    const end: V3 = [0.6, STRIKER_Y - 2.6, 0.04];
+    const end: V3 = [0.6, STRIKER_Y + 2.6, 0.04];
     const at = (p: number): V3 => {
       if (p < 0.22) {
         const u = p / 0.22;
@@ -110,13 +113,14 @@ export function outgoingPath(res: BallResult, from: V3): Outgoing {
     return { at, dur: 1100, hitStumpsAt: 0.22, end };
   }
 
-  // Nothing off the bat: through to the (hidden) keeper, past the stumps.
+  // Nothing off the bat: through to the keeper, past the stumps (behind the
+  // striker is +y now).
   let end: V3;
-  if (res.extra_type === "leg_bye") end = [-9, STRIKER_Y - 1.5, 0.04];
-  else if (res.extra_type === "bye") end = [2.2, STRIKER_Y - 12, 0.3];
+  if (res.extra_type === "leg_bye") end = [9, STRIKER_Y + 1.5, 0.04];
+  else if (res.extra_type === "bye") end = [-2.2, STRIKER_Y + 12, 0.3];
   else {
     const x = Math.abs(from[0]) < 0.25 ? from[0] + (from[0] >= 0 ? 0.2 : -0.2) : from[0];
-    end = [x, STRIKER_Y - 3.4, Math.max(0.95, from[2])];
+    end = [x, STRIKER_Y + 3.4, Math.max(0.95, from[2])];
   }
   const dur = res.extra_type === "leg_bye" ? 1000 : 650;
   const at = (p: number): V3 => {

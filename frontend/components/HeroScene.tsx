@@ -48,12 +48,13 @@ const CONTACT = RELEASE + FLIGHT;
 const SIX_DUR = 1750;
 const BACKLIFT_FROM = RELEASE - 650;
 
-const HOME = { x: -0.34, y: STRIKER_Y + 1.0 };
-const NS_HOME = { x: -1.35, y: BOWLER_Y - 1.05 };
-const MARK = { x: 1.75, y: BOWLER_Y + 14 };
-const REL = { x: 0.57, y: BOWLER_Y - 0.85 };
-const FOLLOW_END = { x: 1.9, y: BOWLER_Y - 3.6 };
-const FACE_CAMERA = -Math.PI / 2;
+const HOME = { x: -0.34, y: STRIKER_Y - 1.0 };
+const NS_HOME = { x: -1.35, y: BOWLER_Y + 1.05 };
+const MARK = { x: 1.75, y: BOWLER_Y - 14 };
+const REL = { x: 0.57, y: BOWLER_Y + 0.85 };
+const FOLLOW_END = { x: 1.9, y: BOWLER_Y + 3.6 };
+const UP_THE_PITCH = Math.PI / 2; // the bowler faces the far striker
+const FACE_BOWLER = Math.PI; // the striker faces back down at the bowler and camera
 
 const DELIVERY: Delivery = { kind: "legal", line: "stumps", length: "good", speed_kph: 134, free_hit: false };
 const SHOT_CYCLE: ("off" | "straight" | "leg")[] = ["off", "straight", "leg", "off"];
@@ -108,7 +109,7 @@ export default function HeroScene({ className = "" }: { className?: string }) {
     bctx.scale(dpr, dpr);
     paintBackdrop(bctx);
 
-    const releasePoint = jointAt(bowlPose(RELEASE_U), REL.x, REL.y, FACE_CAMERA, "rHand");
+    const releasePoint = jointAt(bowlPose(RELEASE_U), REL.x, REL.y, UP_THE_PITCH, "rHand");
     const incoming = incomingPath(DELIVERY, releasePoint, false);
     const fireworks = new Fireworks();
     const start = performance.now();
@@ -126,7 +127,7 @@ export default function HeroScene({ className = "" }: { className?: string }) {
     };
 
     const heroBowler = (t: number): { pose: Pose; x: number; y: number; yaw: number; ball: boolean } => {
-      const pre = { x: REL.x + 0.15, y: REL.y + 1.35 };
+      const pre = { x: REL.x + 0.15, y: REL.y - 1.35 };
       const actPre = 300;
       const actPost = 220;
       const actStart = RELEASE - actPre;
@@ -136,7 +137,7 @@ export default function HeroScene({ className = "" }: { className?: string }) {
         const x = lerp(MARK.x, pre.x, e);
         const y = lerp(MARK.y, pre.y, e);
         const dist = Math.hypot(x - MARK.x, y - MARK.y);
-        return { pose: runPose((dist / 1.3) * Math.PI, 1.1), x, y, yaw: FACE_CAMERA, ball: true };
+        return { pose: runPose((dist / 1.3) * Math.PI, 1.1), x, y, yaw: UP_THE_PITCH, ball: true };
       }
       if (t < RELEASE + actPost) {
         const u = clamp((t - actStart) / (actPre + actPost), 0, 1);
@@ -149,11 +150,11 @@ export default function HeroScene({ className = "" }: { className?: string }) {
         } else {
           const k = (u - RELEASE_U) / (1 - RELEASE_U);
           x = lerp(REL.x, REL.x + 0.3, k);
-          y = lerp(REL.y, REL.y - 1.2, k);
+          y = lerp(REL.y, REL.y + 1.2, k);
         }
-        return { pose: bowlPose(u), x, y, yaw: FACE_CAMERA, ball: t < RELEASE };
+        return { pose: bowlPose(u), x, y, yaw: UP_THE_PITCH, ball: t < RELEASE };
       }
-      const from = { x: REL.x + 0.3, y: REL.y - 1.2 };
+      const from = { x: REL.x + 0.3, y: REL.y + 1.2 };
       const s = clamp((t - RELEASE - actPost) / 800, 0, 1);
       const e = 1 - (1 - s) * (1 - s);
       const x = lerp(from.x, FOLLOW_END.x, e);
@@ -207,13 +208,13 @@ export default function HeroScene({ className = "" }: { className?: string }) {
 
       const figures: Figure[] = [
         { pose: bowler.pose, x: bowler.x, y: bowler.y, yaw: bowler.yaw, kit: bowlKit, gear: "field", ballInHand: bowler.ball, look: ball ?? [0, STRIKER_Y, 1] },
-        { pose: NON_STRIKER, x: NS_HOME.x, y: NS_HOME.y, yaw: FACE_CAMERA, kit: batKit, gear: "bat" },
+        { pose: NON_STRIKER, x: NS_HOME.x, y: NS_HOME.y, yaw: UP_THE_PITCH, kit: batKit, gear: "bat" },
         ...FIELD.map((f): Figure => {
           const w = fieldToWorld(f.angle, f.distance);
           const toward = Math.atan2(HOME.y - w.y, HOME.x - w.x);
           return { pose: READY, x: w.x, y: w.y, yaw: toward, kit: bowlKit, gear: "field", look: ball ?? undefined };
         }),
-        { pose: batsmanPose(t, shot), x: HOME.x, y: HOME.y, yaw: 0, kit: batKit, gear: "bat", look: ball ?? [0, BOWLER_Y, 1.6] },
+        { pose: batsmanPose(t, shot), x: HOME.x, y: HOME.y, yaw: FACE_BOWLER, kit: batKit, gear: "bat", look: ball ?? [0, BOWLER_Y, 1.6] },
       ];
 
       for (const f of figures) drawShadows(ctx, f.x, f.y, 1.75, 1);
