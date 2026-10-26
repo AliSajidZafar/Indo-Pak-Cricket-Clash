@@ -73,8 +73,9 @@ export default function Scorecard({ match, innings }: { match: MatchState; innin
   ].filter(Boolean);
 
   return (
-    <div className="w-full rounded-xl bg-slate-900/90 p-3 ring-1 ring-white/10 backdrop-blur">
-      <div className="flex flex-wrap items-stretch gap-3">
+    <div className="w-full rounded-xl bg-slate-900/90 p-2.5 ring-1 ring-white/10 backdrop-blur sm:p-3">
+      {/* One row; on phones it scrolls sideways rather than stacking up tall. */}
+      <div className="flex items-stretch gap-2 max-sm:overflow-x-auto sm:flex-wrap sm:gap-3 [&>*]:shrink-0 sm:[&>*]:shrink">
         {/* Team total */}
         <div className={`flex items-center gap-3 rounded-lg ${style.bg} px-4 py-2 text-white`}>
           <Flag team={innings.batting} className="h-6 w-9" />

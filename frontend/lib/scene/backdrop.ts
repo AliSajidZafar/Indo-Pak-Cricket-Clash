@@ -23,7 +23,7 @@ import {
 type Ctx = CanvasRenderingContext2D;
 type P2 = { x: number; y: number };
 
-const CX = DESIGN_W / 2;
+const cx = () => DESIGN_W / 2; // the frame's width follows the screen, so read it live
 const TH = 86; // we only ever see the half of the bowl in front of the camera
 
 // --- small drawing helpers -----------------------------------------------------
@@ -91,7 +91,7 @@ function paintSky(ctx: Ctx) {
   }
 
   // The bowl's floodlit haze rising into the night.
-  const haze = ctx.createRadialGradient(CX, HORIZON + 10, 30, CX, HORIZON + 10, 640);
+  const haze = ctx.createRadialGradient(cx(), HORIZON + 10, 30, cx(), HORIZON + 10, Math.max(640, DESIGN_W * 0.7));
   haze.addColorStop(0, "rgba(150,180,255,0.30)");
   haze.addColorStop(0.5, "rgba(110,140,240,0.10)");
   haze.addColorStop(1, "rgba(110,140,240,0)");
@@ -194,8 +194,8 @@ function paintTowerGlow(ctx: Ctx, theta: number) {
   ctx.beginPath();
   ctx.moveTo(c.x - 22, c.y);
   ctx.lineTo(c.x + 22, c.y);
-  ctx.lineTo(target.x + (c.x < CX ? 260 : -40), target.y);
-  ctx.lineTo(target.x + (c.x < CX ? 40 : -260), target.y);
+  ctx.lineTo(target.x + (c.x < cx() ? 260 : -40), target.y);
+  ctx.lineTo(target.x + (c.x < cx() ? 40 : -260), target.y);
   ctx.closePath();
   ctx.fill();
 
@@ -434,22 +434,22 @@ function paintGround(ctx: Ctx) {
     ctx.fillRect(p.x, p.y, s, s * 0.5);
   }
 
-  // 30-yard circle, marked with white discs as at real grounds.
+  // 30-yard circle, marked with white discs as at real grounds: a semicircle
+  // around each set of stumps, bulging away from the pitch, joined by straights.
   const rr = 27.43;
+  const near = Math.min(BOWLER_Y, STRIKER_Y);
+  const far = Math.max(BOWLER_Y, STRIKER_Y);
   const discs: V3[] = [];
   for (let a = -90; a <= 90; a += 5) {
     const t = (a * Math.PI) / 180;
-    discs.push([rr * Math.sin(t), BOWLER_Y + rr * Math.cos(t), 0]);
+    discs.push([rr * Math.sin(t), far + rr * Math.cos(t), 0]);
+    discs.push([rr * Math.sin(t), near - rr * Math.cos(t), 0]);
   }
-  for (let y = BOWLER_Y; y > STRIKER_Y; y -= 4) discs.push([rr, y, 0], [-rr, y, 0]);
-  for (let a = 95; a < 270; a += 5) {
-    const t = (a * Math.PI) / 180;
-    discs.push([rr * Math.sin(t), STRIKER_Y + rr * Math.cos(t), 0]);
-  }
+  for (let y = near + 4; y < far; y += 4) discs.push([rr, y, 0], [-rr, y, 0]);
   for (const d of discs) {
-    if (d[1] - CAM.y < 3) continue;
+    if (d[1] - CAM.y < 6) continue; // right under the lens they'd only be blobs
     const p = projectV(d);
-    const rx = Math.max(1, 0.32 * p.ppm);
+    const rx = Math.max(1, 0.24 * p.ppm);
     ctx.fillStyle = "rgba(255,255,255,0.85)";
     ctx.beginPath();
     ctx.ellipse(p.x, p.y, rx, rx * (CAM.z / p.depth) * 1.4 + 0.4, 0, 0, Math.PI * 2);
@@ -457,7 +457,7 @@ function paintGround(ctx: Ctx) {
   }
 
   // Pools of floodlight, darker toward the edges.
-  const light = ctx.createRadialGradient(CX, 330, 60, CX, 330, 720);
+  const light = ctx.createRadialGradient(cx(), 330, 60, cx(), 330, Math.max(720, DESIGN_W * 0.75));
   light.addColorStop(0, "rgba(255,255,240,0.07)");
   light.addColorStop(0.6, "rgba(0,0,0,0.05)");
   light.addColorStop(1, "rgba(0,0,0,0.32)");
@@ -539,8 +539,10 @@ function crease(ctx: Ctx, x0: number, y0: number, x1: number, y1: number) {
 
 function paintPitch(ctx: Ctx) {
   const w = PITCH_HALF_W;
-  const y0 = STRIKER_Y - 2.4;
-  const y1 = BOWLER_Y + 2.4;
+  // The strip runs 2.4 m past the stumps at both ends: y0 at the camera's end, y1 at the far end.
+  const toBowler = Math.sign(BOWLER_Y - STRIKER_Y); // direction from the striker to the bowler
+  const y0 = Math.min(STRIKER_Y, BOWLER_Y) - 2.4;
+  const y1 = Math.max(STRIKER_Y, BOWLER_Y) + 2.4;
   const near = project(0, y0);
   const far = project(0, y1);
   const g = ctx.createLinearGradient(0, far.y, 0, Math.min(DESIGN_H, near.y));
@@ -566,9 +568,9 @@ function paintPitch(ctx: Ctx) {
       ctx.fill();
     }
   };
-  scuff(-0.2, STRIKER_Y + 1.0, 1.4, 1.6, 220, 0.22);
-  scuff(0.35, BOWLER_Y - 1.0, 1.6, 2.0, 160, 0.25);
-  scuff(0.05, STRIKER_Y + 6.2, 1.2, 4.5, 260, 0.12);
+  scuff(0.25, STRIKER_Y + toBowler * 1.0, 1.4, 1.6, 220, 0.22); // the batsman's guard
+  scuff(0.35, BOWLER_Y - toBowler * 1.0, 1.6, 2.0, 160, 0.25); // the bowler's footholds
+  scuff(0.05, STRIKER_Y + toBowler * 6.2, 1.2, 4.5, 260, 0.12); // the length area
   for (let i = 0; i < 900; i++) {
     const p = project((rand() - 0.5) * 2 * w, y0 + rand() * (y1 - y0), 0);
     ctx.fillStyle = rand() < 0.5 ? "rgba(255,255,255,0.05)" : "rgba(90,60,30,0.07)";
@@ -584,8 +586,9 @@ function paintPitch(ctx: Ctx) {
     crease(ctx, -2.3, end + dir * CREASE, 2.3, end + dir * CREASE); // popping crease
     for (const x of [-1.32, 1.32]) crease(ctx, x, end - dir * CREASE, x, end + dir * CREASE); // return creases
   }
-  // T20 wide guidelines at the striker's end.
-  for (const x of [-0.89, 0.89]) crease(ctx, x, STRIKER_Y + CREASE - 0.55, x, STRIKER_Y + CREASE + 0.35);
+  // Wide guidelines at the striker's end, either side of his popping crease.
+  const pop = STRIKER_Y + toBowler * CREASE;
+  for (const x of [-0.89, 0.89]) crease(ctx, x, pop - toBowler * 0.55, x, pop + toBowler * 0.35);
 }
 
 /** Paint the whole static backdrop. */

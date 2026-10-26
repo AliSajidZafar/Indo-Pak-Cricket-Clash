@@ -27,6 +27,7 @@ import {
   inFront,
   lerp,
   project,
+  setDesignWidth,
   smooth,
 } from "@/lib/scene/camera";
 import { Fireworks, TIMING, drawBigScreen, drawFlashes, drawTimingMeter } from "@/lib/scene/hud";
@@ -59,26 +60,38 @@ import {
 } from "@/lib/scene/people";
 import type { BallResult, Delivery, Direction, MatchState } from "@/types/match";
 
+/** The user's shot: timing in ms from the perfect moment (null = left alone) and where it went. */
+export interface ShotInput {
+  timing: number | null;
+  direction: Direction;
+}
+
 export interface StadiumHandle {
-  /** Bowl the delivery. Resolves with the user's timing (ms from perfect), or null if unplayed. */
-  bowl: (delivery: Delivery) => Promise<number | null>;
+  /** Bowl the delivery. Resolves with the user's shot once they play it (or leave it). */
+  bowl: (delivery: Delivery) => Promise<ShotInput>;
   /** Animate the outcome of the ball just bowled. */
   showResult: (result: BallResult) => Promise<void>;
   /** Computer batting: play out a ball whose outcome is already known, start to finish. */
   replay: (result: BallResult) => Promise<void>;
+  /** Play a shot now (what ← ↑ → do) — for on-screen buttons. */
+  playShot: (direction: Direction) => void;
 }
 
 interface Props {
   match: MatchState;
-  aim: Direction;
   interactive: boolean; // true only while the user is batting
 }
+
+// Arrow keys play the shot: the key picks the direction, the moment picks the timing.
+const SHOT_KEYS: Record<string, Direction> = { ArrowLeft: "leg", ArrowUp: "straight", ArrowRight: "off" };
 
 // --- where everyone stands ----------------------------------------------------------------
 
 type Spot = { x: number; y: number };
 
-const HOME: Spot = { x: -0.34, y: STRIKER_Y - 1.0 }; // striker, guard in front of the stumps
+// Striker: takes guard on the leg side of the line with his bat grounded in front
+// of the stumps (the off side is −x now that he faces the camera).
+const HOME: Spot = { x: 0.3, y: STRIKER_Y - 0.95 };
 const NS_HOME: Spot = { x: -2.5, y: BOWLER_Y + 1.05 }; // non-striker, backing up off to the side
 // Behind the far striker: the keeper (back for pace, up for spin) and a slip cordon.
 const KEEPER_PACE: Spot = { x: 0.3, y: STRIKER_Y + 8.5 };
@@ -87,10 +100,11 @@ const SLIPS: Spot[] = [
   { x: -1.3, y: STRIKER_Y + 8.9 },
   { x: -2.5, y: STRIKER_Y + 9.6 },
 ];
-const UMPIRE_AT: Spot = { x: -0.15, y: BOWLER_Y - 1.75 };
+const UMPIRE_AT: Spot = { x: -0.7, y: BOWLER_Y - 1.75 }; // a step off the line, so the crease stays in view
 const RELEASE_AT: Spot = { x: 0.57, y: BOWLER_Y + 0.85 };
 const FOLLOW_END: Spot = { x: 1.9, y: BOWLER_Y + 3.6 };
-const MARKS = { pace: { x: 1.75, y: BOWLER_Y - 14 }, spin: { x: 1.0, y: BOWLER_Y - 5.2 } };
+// Top of the run-up — inside the frame, so the bowler is seen charging in.
+const MARKS = { pace: { x: 1.9, y: BOWLER_Y - 7.7 }, spin: { x: 1.1, y: BOWLER_Y - 4.5 } };
 const ACTION_PRE = 330; // ms of the delivery stride before release
 const ACTION_POST = 270; // ...and after it
 // Facings (yaw: 0 = +x, π/2 = +y down the ground toward the striker).
@@ -130,7 +144,7 @@ interface DeliveryAnim {
   swungAt: number | null;
   swingDir: Direction;
   contact: boolean;
-  resolve: ((timing: number | null) => void) | null;
+  resolve: ((shot: ShotInput) => void) | null;
   pending: Pending | null;
 }
 
@@ -349,10 +363,9 @@ function drawPitchMarker(ctx: CanvasRenderingContext2D, delivery: Delivery, alph
 
 // --- the component ---------------------------------------------------------------------------
 
-const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, interactive }, ref) {
+const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, interactive }, ref) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const anim = useRef<Anim>({ kind: "idle", since: 0, from: null });
-  const aimRef = useRef<Direction>(aim);
   const matchRef = useRef<MatchState>(match);
   const interactiveRef = useRef(interactive);
   // Scene memory that outlives a single ball.
@@ -368,9 +381,6 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
     lastFrame: 0,
   });
 
-  useEffect(() => {
-    aimRef.current = aim;
-  }, [aim]);
   useEffect(() => {
     matchRef.current = match;
   }, [match]);
@@ -413,26 +423,28 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
     };
   };
 
-  // Resolve the swing: record timing; the result animation takes over later.
-  const swing = () => {
+  // Play the shot in `direction`: the moment of the call is the timing; the
+  // result animation takes over once the server has decided the outcome.
+  const swing = (direction: Direction) => {
     const a = anim.current;
     const t = now();
     if (a.kind !== "delivery" || a.scripted || a.swungAt !== null || !a.resolve || t < a.release) return;
     a.swungAt = t;
-    a.swingDir = aimRef.current;
+    a.swingDir = direction;
     const timing = Math.round(t - (a.release + a.flight));
     a.contact = a.delivery.kind !== "wide" && Math.abs(timing) <= TIMING.edge;
-    a.resolve(timing);
+    a.resolve({ timing, direction });
     a.resolve = null;
   };
 
   useImperativeHandle(ref, () => ({
     bowl: (delivery) =>
-      new Promise<number | null>((resolve) => {
+      new Promise<ShotInput>((resolve) => {
         const a = startDelivery(delivery, interactiveRef.current, false);
         a.resolve = resolve;
         anim.current = a;
       }),
+    playShot: (direction) => swing(direction),
     showResult: (result) =>
       new Promise<void>((resolve) => {
         const a = anim.current;
@@ -452,14 +464,14 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
       }),
   }));
 
-  // Keyboard input for the swing.
+  // Keyboard: ← ↑ → play the shot to leg, straight or off.
   useEffect(() => {
     if (!interactive) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === "Space") {
-        e.preventDefault();
-        swing();
-      }
+      const direction = SHOT_KEYS[e.key];
+      if (!direction) return;
+      e.preventDefault();
+      swing(direction);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -468,19 +480,42 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
   // The render loop.
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const box = canvas?.parentElement;
+    if (!canvas || !box) return;
     const ctx = canvas.getContext("2d")!;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = DESIGN_W * dpr;
-    canvas.height = DESIGN_H * dpr;
 
-    // The stadium never changes: paint it once.
-    const backdrop = document.createElement("canvas");
-    backdrop.width = canvas.width;
-    backdrop.height = canvas.height;
-    const bctx = backdrop.getContext("2d")!;
-    bctx.scale(dpr, dpr);
-    paintBackdrop(bctx);
+    // The stadium itself never changes, so it's painted once into an offscreen
+    // canvas — and again only when the screen changes shape.
+    let backdrop: HTMLCanvasElement | null = null;
+    const build = () => {
+      canvas.width = DESIGN_W * dpr;
+      canvas.height = DESIGN_H * dpr;
+      const b = document.createElement("canvas");
+      b.width = canvas.width;
+      b.height = canvas.height;
+      const bctx = b.getContext("2d")!;
+      bctx.scale(dpr, dpr);
+      paintBackdrop(bctx);
+      backdrop = b;
+    };
+    // Widen or narrow the frame to the box's shape, so nothing is ever cropped.
+    const fit = () => {
+      const r = box.getBoundingClientRect();
+      if (r.width < 10 || r.height < 10) return;
+      const w = Math.round(clamp((DESIGN_H * r.width) / r.height, 560, 1900));
+      if (backdrop && Math.abs(w - DESIGN_W) < 3) return;
+      setDesignWidth(w);
+      build();
+    };
+    fit();
+    if (!backdrop) build();
+    let refit = 0;
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(refit);
+      refit = window.setTimeout(fit, 120);
+    });
+    observer.observe(box);
 
     const sc = scene.current;
     sc.fireworks ??= new Fireworks();
@@ -528,7 +563,7 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
       if (a.kind === "delivery") {
         const perfect = a.release + a.flight;
         if (a.resolve && a.swungAt === null && t > perfect + TIMING.graceLate) {
-          a.resolve(null);
+          a.resolve({ timing: null, direction: "straight" }); // left alone
           a.resolve = null;
         }
         if (a.pending && t >= resultReadyAt(a)) a = anim.current = beginResult(a, t);
@@ -663,7 +698,7 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
 
       // --- draw ----------------------------------------------------------------------------
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.drawImage(backdrop, 0, 0, DESIGN_W, DESIGN_H);
+      if (backdrop) ctx.drawImage(backdrop, 0, 0, DESIGN_W, DESIGN_H);
 
       // Length marker on the pitch during the run-up and flight.
       if (a.kind === "delivery") {
@@ -731,16 +766,20 @@ const Stadium = forwardRef<StadiumHandle, Props>(function Stadium({ match, aim, 
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+      window.clearTimeout(refit);
+    };
   }, []);
 
+  // The canvas is sized by the render effect (it follows the screen's shape), so
+  // it carries no width/height attributes for React to reset on re-render.
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#0a1236]">
       <canvas
         ref={canvasRef}
-        width={DESIGN_W}
-        height={DESIGN_H}
-        onPointerDown={() => interactive && swing()}
+        onPointerDown={() => interactive && swing("straight")}
         className="block h-full w-full cursor-pointer object-cover touch-none"
       />
     </div>

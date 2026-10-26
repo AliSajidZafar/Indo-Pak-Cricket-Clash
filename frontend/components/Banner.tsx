@@ -24,12 +24,12 @@ const TONE_CLASS: Record<Tone, string> = {
 
 /** A short-lived pop-up for each ball's headline (FOUR!, OUT!, WIDE…). */
 export default function Banner({ result, seq }: { result: BallResult | null; seq: number }) {
-  // Hide the banner 1.8s after each new ball, without setting state synchronously.
+  // Hide the banner 2.8s after each new ball, without setting state synchronously.
   const [dismissedSeq, setDismissedSeq] = useState(-1);
 
   useEffect(() => {
     if (!result) return;
-    const id = setTimeout(() => setDismissedSeq(seq), 1800);
+    const id = setTimeout(() => setDismissedSeq(seq), 2800);
     return () => clearTimeout(id);
   }, [seq, result]);
 
@@ -37,7 +37,8 @@ export default function Banner({ result, seq }: { result: BallResult | null; seq
   const tone = toneFor(result);
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-6 z-10 flex justify-center">
+    <div className="pointer-events-none absolute inset-x-0 top-14 z-10 flex justify-center px-3">
+
       <div
         className={`animate-[pop_0.25s_ease-out] rounded-2xl bg-gradient-to-br ${TONE_CLASS[tone]} px-6 py-3 text-center text-white shadow-2xl ring-1 ring-white/30`}
       >

@@ -208,13 +208,14 @@ export function drawStumps(ctx: CanvasRenderingContext2D, y: number, state: Stum
   const since = state?.hitAt != null ? (now - state.hitAt) / 1000 : -1;
   const hit = since >= 0;
   const flash = hit && since < 1.6 && Math.floor(since * 8) % 2 === 0;
+  const back = Math.sign(y) || 1; // away from the middle of the pitch, toward the keeper
 
   for (let i = 0; i < 3; i++) {
     const x = STUMP_X[i];
     // The struck stumps rock back toward the keeper.
     const tilt = hit ? Math.min(1, since / 0.12) * (i === 1 ? 0.42 : i === 2 ? 0.24 : 0.1) : 0;
     const base = project(x, y, 0);
-    const top = project(x + tilt * 0.08 * (i - 1), y - Math.sin(tilt) * STUMP_H, Math.cos(tilt) * STUMP_H);
+    const top = project(x + tilt * 0.08 * (i - 1), y + back * Math.sin(tilt) * STUMP_H, Math.cos(tilt) * STUMP_H);
     const w = Math.max(1.2, 0.038 * base.ppm);
     ctx.lineCap = "round";
     ctx.strokeStyle = flash ? "#ff4d3a" : "#f3efe3";
@@ -255,7 +256,7 @@ export function drawStumps(ctx: CanvasRenderingContext2D, y: number, state: Stum
     } else {
       const t = Math.min(since, 1.2);
       const vx = i === 0 ? -1.4 : 1.7;
-      const pos: V3 = [cx + vx * t, y - 2.6 * t, Math.max(0.02, STUMP_H + 3.4 * t - 4.9 * t * t)];
+      const pos: V3 = [cx + vx * t, y + back * 2.6 * t, Math.max(0.02, STUMP_H + 3.4 * t - 4.9 * t * t)];
       const spin = t * (i === 0 ? 14 : -17);
       a = [pos[0] - 0.052 * Math.cos(spin), pos[1], pos[2] - 0.052 * Math.sin(spin)];
       b = [pos[0] + 0.052 * Math.cos(spin), pos[1], pos[2] + 0.052 * Math.sin(spin)];

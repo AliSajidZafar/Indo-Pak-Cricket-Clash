@@ -15,6 +15,7 @@ import {
   fieldToWorld,
   inFront,
   lerp,
+  setDesignWidth,
   smooth,
 } from "@/lib/scene/camera";
 import { Fireworks, drawBigScreen, drawFlashes } from "@/lib/scene/hud";
@@ -48,9 +49,9 @@ const CONTACT = RELEASE + FLIGHT;
 const SIX_DUR = 1750;
 const BACKLIFT_FROM = RELEASE - 650;
 
-const HOME = { x: -0.34, y: STRIKER_Y - 1.0 };
-const NS_HOME = { x: -1.35, y: BOWLER_Y + 1.05 };
-const MARK = { x: 1.75, y: BOWLER_Y - 14 };
+const HOME = { x: 0.3, y: STRIKER_Y - 0.95 }; // guard on the leg side, bat grounded in front of the stumps
+const NS_HOME = { x: -2.5, y: BOWLER_Y + 1.05 };
+const MARK = { x: 1.9, y: BOWLER_Y - 7.7 }; // top of the run-up, in frame
 const REL = { x: 0.57, y: BOWLER_Y + 0.85 };
 const FOLLOW_END = { x: 1.9, y: BOWLER_Y + 3.6 };
 const UP_THE_PITCH = Math.PI / 2; // the bowler faces the far striker
@@ -99,6 +100,11 @@ export default function HeroScene({ className = "" }: { className?: string }) {
     if (!canvas) return;
     const ctx = canvas.getContext("2d")!;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
+    // Match the frame to the screen's shape so the scene fills it without cropping.
+    const box = canvas.parentElement?.getBoundingClientRect();
+    if (box && box.width > 10 && box.height > 10) {
+      setDesignWidth(Math.round(clamp((DESIGN_H * box.width) / box.height, 560, 1900)));
+    }
     canvas.width = DESIGN_W * dpr;
     canvas.height = DESIGN_H * dpr;
 
@@ -236,13 +242,6 @@ export default function HeroScene({ className = "" }: { className?: string }) {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  return (
-    <canvas
-      ref={canvasRef}
-      width={DESIGN_W}
-      height={DESIGN_H}
-      className={className}
-      aria-hidden
-    />
-  );
+  // Sized by the effect above (the frame follows the screen's shape).
+  return <canvas ref={canvasRef} className={className} aria-hidden />;
 }

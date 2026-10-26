@@ -5,7 +5,9 @@
 // bowler's stumps (the NEAR end) looking up the pitch at the striker (the FAR
 // end) — the classic bowler's-arm broadcast angle.
 
-export const DESIGN_W = 960;
+// The frame is always 600 units tall; its width follows the shape of the screen
+// (see setDesignWidth) so the stadium fills it edge to edge with nothing cropped.
+export let DESIGN_W = 960;
 export const DESIGN_H = 600;
 
 export const R = 68; // boundary radius, from the middle of the pitch
@@ -14,14 +16,20 @@ export const BOWLER_Y = -10.06; // bowler's stumps — the near end, by the came
 export const CREASE = 1.22; // popping crease, in front of each set of stumps
 export const PITCH_HALF_W = 1.525;
 
-// The bowler's-end camera: set well back and high behind the bowler's stumps with
-// a long (telephoto) lens — the broadcast look. Standing back compresses the
-// pitch so the far striker still reads at a good size.
-export const CAM = { x: 0, y: BOWLER_Y - 11, z: 6.4 };
-const FOCAL = 850;
+// The bowler's-end camera: set well back behind the bowler's stumps and zoomed
+// out, so the bowler is in frame from the top of his run-up all the way to the
+// crease, with the striker and the far end still clearly readable.
+export const CAM = { x: 0, y: BOWLER_Y - 17, z: 5.5 };
+const FOCAL = 700;
 export const HORIZON = 160;
-const CX = DESIGN_W / 2;
+let CX = DESIGN_W / 2;
 const NEAR = 0.5;
+
+/** Match the frame's width to the screen's shape (the height stays 600). */
+export function setDesignWidth(w: number) {
+  DESIGN_W = w;
+  CX = w / 2;
+}
 
 export type V3 = [number, number, number];
 

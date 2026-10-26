@@ -74,7 +74,7 @@ export function drawTimingMeter(
   ctx.font = "600 11px system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
-  ctx.fillText("Press SPACE as the marker hits the green", DESIGN_W / 2, y0 - 8);
+  ctx.fillText("Play your shot with  ←  ↑  →  as the marker hits the green", DESIGN_W / 2, y0 - 8);
   ctx.textAlign = "left";
 }
 

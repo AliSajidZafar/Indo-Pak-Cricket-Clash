@@ -14,58 +14,68 @@ import { ApiError, api } from "@/lib/api";
 import { TEAM_STYLE, currentInnings } from "@/lib/cricket";
 import type { CoinSide, Direction, Length, MatchState, Swing, TeamCode, TossChoice } from "@/types/match";
 
-const AIMS: { value: Direction; label: string; key: string }[] = [
-  { value: "leg", label: "Leg side", key: "←" },
-  { value: "straight", label: "Straight", key: "↑" },
-  { value: "off", label: "Off side", key: "→" },
-];
+// Keyboard-first controls. Batting: ← ↑ → play the shot (the moment you press is
+// your timing), Enter calls for the next ball. Bowling: 1–5 pick the length, then
+// an arrow bowls it — ← outswing, → inswing, ↑ straight, ↓ reverse, S slower.
+const SWING_KEYS: Record<string, Swing> = {
+  ArrowLeft: "outswing",
+  ArrowRight: "inswing",
+  ArrowUp: "straight",
+  ArrowDown: "reverse",
+  s: "slower",
+  S: "slower",
+};
 
-// Bowling: swing is picked with the arrow keys (← out, → in, ↑ straight, ↓ reverse)
-// plus a button for the slower ball.
-const SWINGS: { value: Swing; label: string; key: string }[] = [
-  { value: "outswing", label: "Outswing", key: "←" },
-  { value: "straight", label: "Straight", key: "↑" },
-  { value: "inswing", label: "Inswing", key: "→" },
-  { value: "reverse", label: "Reverse", key: "↓" },
-  { value: "slower", label: "Slower", key: "" },
+// Lengths as a pitch map: from the bowler's end the yorker lands nearest the
+// batsman (top), the bouncer nearest the bowler (bottom). Colours match the ring
+// drawn on the pitch.
+const LENGTHS: { value: Length; label: string; short: string; key: string; dot: string; on: string }[] = [
+  { value: "yorker", label: "Yorker", short: "Yorker", key: "1", dot: "bg-yellow-400", on: "bg-yellow-400 text-black" },
+  { value: "full", label: "Full", short: "Full", key: "2", dot: "bg-sky-400", on: "bg-sky-400 text-black" },
+  { value: "good", label: "Good length", short: "Good", key: "3", dot: "bg-green-400", on: "bg-green-400 text-black" },
+  { value: "short", label: "Short", short: "Short", key: "4", dot: "bg-orange-400", on: "bg-orange-400 text-black" },
+  { value: "bouncer", label: "Bouncer", short: "Bounce", key: "5", dot: "bg-red-400", on: "bg-red-400 text-black" },
 ];
-// Lengths, back (bouncer) to front (yorker), coloured to match the pitch marker.
-const LENGTHS: { value: Length; label: string; color: string }[] = [
-  { value: "bouncer", label: "Bouncer", color: "bg-red-500/80" },
-  { value: "short", label: "Short", color: "bg-orange-500/80" },
-  { value: "good", label: "Good", color: "bg-green-500/80" },
-  { value: "full", label: "Full", color: "bg-sky-500/80" },
-  { value: "yorker", label: "Yorker", color: "bg-yellow-400/80" },
-];
+const LENGTH_KEYS: Record<string, Length> = Object.fromEntries(LENGTHS.map((l) => [l.key, l.value]));
 
 export default function Page() {
   const [match, setMatch] = useState<MatchState | null>(null);
-  const [aim, setAim] = useState<Direction>("straight");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resultSeq, setResultSeq] = useState(0);
   const [paused, setPaused] = useState(false);
   const [confirmingSkip, setConfirmingSkip] = useState(false);
-  const [bowlSwing, setBowlSwing] = useState<Swing>("straight");
+  const [lastSwing, setLastSwing] = useState<Swing | null>(null);
   const [bowlLength, setBowlLength] = useState<Length>("good");
 
   const stadium = useRef<StadiumHandle>(null);
-  const aimRef = useRef<Direction>(aim);
   const matchRef = useRef<MatchState | null>(match);
-  const bowlSwingRef = useRef<Swing>(bowlSwing);
+  const busyRef = useRef(false); // set synchronously, so a held key can't start two balls
+  const genRef = useRef(0); // bumped on restart/quit, so a ball still in flight is ignored
+  const blockedRef = useRef(false); // a menu or dialog is open
   const bowlLengthRef = useRef<Length>(bowlLength);
-  useEffect(() => {
-    aimRef.current = aim;
-  }, [aim]);
   useEffect(() => {
     matchRef.current = match;
   }, [match]);
   useEffect(() => {
-    bowlSwingRef.current = bowlSwing;
-  }, [bowlSwing]);
-  useEffect(() => {
-    bowlLengthRef.current = bowlLength;
-  }, [bowlLength]);
+    blockedRef.current = paused || confirmingSkip;
+  }, [paused, confirmingSkip]);
+
+  const startBusy = useCallback(() => {
+    busyRef.current = true;
+    setBusy(true);
+  }, []);
+  const endBusy = useCallback(() => {
+    busyRef.current = false;
+    setBusy(false);
+  }, []);
+
+  // Choose a length (button or 1–5); kept in a ref too so an arrow pressed right
+  // after a number key bowls the length just picked.
+  const pickLength = useCallback((l: Length) => {
+    bowlLengthRef.current = l;
+    setBowlLength(l);
+  }, []);
 
   const run = useCallback(async (fn: () => Promise<MatchState>) => {
     try {
@@ -82,41 +92,55 @@ export default function Page() {
   const userBowling =
     !!match && !!inPlayPhase && !!activeInnings && !activeInnings.complete && activeInnings.batting !== match.user_team;
 
-  // Play a single ball: delivery -> swing/wait -> outcome animation -> new score.
+  // Batting: the computer bowls; the user plays the shot with ← ↑ → as it arrives.
   const playBall = useCallback(async () => {
-    if (!match || !stadium.current) return;
-    setBusy(true);
-    try {
-      const withBall = await run(() => api.delivery(match.id));
-      const timing = await stadium.current.bowl(withBall.pending_delivery!);
-      const next = await run(() => api.play(match.id, timing, aimRef.current));
-      if (next.last_ball) {
-        await stadium.current.showResult(next.last_ball);
-        setResultSeq((s) => s + 1);
-      }
-      setMatch(next);
-    } finally {
-      setBusy(false);
-    }
-  }, [match, run]);
-
-  // Bowl a ball with the user's chosen swing + length; the computer bats.
-  const bowlBall = useCallback(async () => {
     const m = matchRef.current;
-    if (!m || !stadium.current) return;
-    setBusy(true);
+    const st = stadium.current;
+    if (!m || !st || busyRef.current) return;
+    const gen = genRef.current;
+    startBusy();
     try {
-      await run(() => api.userDelivery(m.id, bowlSwingRef.current, bowlLengthRef.current));
-      const next = await run(() => api.play(m.id, null, "straight"));
+      const withBall = await run(() => api.delivery(m.id));
+      const shot = await st.bowl(withBall.pending_delivery!);
+      const next = await run(() => api.play(m.id, shot.timing, shot.direction));
+      if (gen !== genRef.current) return; // restarted or quit mid-ball
       if (next.last_ball) {
-        await stadium.current.replay(next.last_ball);
+        await st.showResult(next.last_ball);
         setResultSeq((s) => s + 1);
       }
-      setMatch(next);
+      if (gen === genRef.current) setMatch(next);
     } finally {
-      setBusy(false);
+      if (gen === genRef.current) endBusy();
     }
-  }, [run]);
+  }, [run, startBusy, endBusy]);
+
+  // Bowling: deliver the chosen length with this swing; the computer bats.
+  const bowlBall = useCallback(
+    async (swing: Swing) => {
+      const m = matchRef.current;
+      const st = stadium.current;
+      if (!m || !st || busyRef.current) return;
+      const gen = genRef.current;
+      startBusy();
+      setLastSwing(swing);
+      try {
+        await run(() => api.userDelivery(m.id, swing, bowlLengthRef.current));
+        const next = await run(() => api.play(m.id, null, "straight"));
+        if (gen !== genRef.current) return; // restarted or quit mid-ball
+        if (next.last_ball) {
+          await st.replay(next.last_ball);
+          setResultSeq((s) => s + 1);
+        }
+        if (gen === genRef.current) setMatch(next);
+      } finally {
+        if (gen === genRef.current) endBusy();
+      }
+    },
+    [run, startBusy, endBusy],
+  );
+
+  // On-screen shot buttons do exactly what the arrow keys do.
+  const playShot = useCallback((d: Direction) => stadium.current?.playShot(d), []);
 
   // Fast-forward the rest of the opponent's innings to the result (the engine
   // won't skip your own). Open the confirmation first; it runs only on "Yes".
@@ -128,38 +152,41 @@ export default function Page() {
     const inn = m ? currentInnings(m) : null;
     if (!m || !inn || inn.complete || inn.batting === m.user_team) return;
     setPaused(false);
-    setBusy(true);
+    startBusy();
     run(() => api.simulate(m.id))
       .then((done) => {
         setMatch(done);
         setResultSeq((s) => s + 1);
       })
-      .finally(() => setBusy(false));
-  }, [run]);
+      .finally(endBusy);
+  }, [run, startBusy, endBusy]);
 
   // Restart: a fresh match with the same team, back to the toss.
   const restart = useCallback(() => {
     const m = matchRef.current;
     if (!m) return;
+    genRef.current += 1; // drop any ball still in flight
     setPaused(false);
     setConfirmingSkip(false);
     setError(null);
-    setBusy(true);
+    startBusy();
     run(() => api.createMatch(m.user_team))
       .then((fresh) => {
         setMatch(fresh);
         setResultSeq(0);
       })
-      .finally(() => setBusy(false));
-  }, [run]);
+      .finally(endBusy);
+  }, [run, startBusy, endBusy]);
 
   // Quit back to the main menu.
   const quit = useCallback(() => {
+    genRef.current += 1; // drop any ball still in flight
+    endBusy();
     setPaused(false);
     setConfirmingSkip(false);
     setMatch(null);
     setError(null);
-  }, []);
+  }, [endBusy]);
 
   // Esc toggles the pause menu, but only during live play. (Every way out of the
   // menu — resume, skip, restart, quit — clears `paused`, so it never leaks into
@@ -174,28 +201,37 @@ export default function Page() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Global arrow keys: aim the shot while batting, shape the ball while bowling.
+  // Keyboard. Batting: Enter calls for the next ball (← ↑ → play the shot — the
+  // Stadium handles those, so the timing is exact). Bowling: 1–5 pick the length,
+  // then an arrow (or S) bowls it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const m = matchRef.current;
-      if (!m) return;
+      if (!m || blockedRef.current || e.repeat) return;
       const inn = currentInnings(m);
-      const inPlay = m.phase === "innings1" || m.phase === "innings2";
-      const bowling = !!inn && !inn.complete && inPlay && inn.batting !== m.user_team;
-      if (bowling) {
-        if (e.key === "ArrowLeft") setBowlSwing("outswing");
-        else if (e.key === "ArrowRight") setBowlSwing("inswing");
-        else if (e.key === "ArrowUp") setBowlSwing("straight");
-        else if (e.key === "ArrowDown") setBowlSwing("reverse");
-      } else {
-        if (e.key === "ArrowLeft") setAim("leg");
-        else if (e.key === "ArrowRight") setAim("off");
-        else if (e.key === "ArrowUp") setAim("straight");
+      const live = !!inn && !inn.complete && (m.phase === "innings1" || m.phase === "innings2");
+      if (!inn || !live) return;
+      if (inn.batting === m.user_team) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          playBall();
+        }
+        return;
+      }
+      const length = LENGTH_KEYS[e.key];
+      if (length) {
+        pickLength(length);
+        return;
+      }
+      const swing = SWING_KEYS[e.key];
+      if (swing) {
+        e.preventDefault();
+        bowlBall(swing);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [playBall, bowlBall, pickLength]);
 
   if (!match) return <StartScreen onStart={(t) => run(() => api.createMatch(t)).then(setMatch)} error={error} />;
 
@@ -205,12 +241,12 @@ export default function Page() {
 
   return (
     <main className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#06091a] text-white">
-      {/* The stadium grows to fill everything above the control bar. */}
+      {/* The stadium grows to fill everything above the scorecard. */}
       <div className="relative min-h-0 flex-1">
         {/* interactive follows whose innings it is (and is off while paused) —
             NOT `busy`, which is true for the whole delivery. */}
         <div className="absolute inset-0">
-          <Stadium ref={stadium} match={match} aim={aim} interactive={!!userBatting && !paused} />
+          <Stadium ref={stadium} match={match} interactive={!!userBatting && !paused} />
         </div>
 
         <Banner result={match.last_ball} seq={resultSeq} />
@@ -248,12 +284,31 @@ export default function Page() {
           </div>
         </div>
 
-        {/* Score bug, floating just under the top strip. */}
-        {inn && match.phase !== "finished" && (
-          <div className="pointer-events-none absolute inset-x-0 top-14 z-10 mx-auto w-full max-w-3xl px-3">
-            <Scorecard match={match} innings={inn} />
-          </div>
-        )}
+        {/* Control dock: compact, mid-right (along the bottom on phones). */}
+        <div className="absolute right-3 top-1/2 z-20 flex w-60 -translate-y-1/2 flex-col gap-2 max-sm:inset-x-2 max-sm:bottom-2 max-sm:top-auto max-sm:w-auto max-sm:translate-y-0">
+          <Controls
+            match={match}
+            busy={busy}
+            userBatting={!!userBatting}
+            userBowling={userBowling}
+            lastSwing={lastSwing}
+            bowlLength={bowlLength}
+            onPickLength={pickLength}
+            onNextBall={playBall}
+            onShot={playShot}
+            onBowl={bowlBall}
+            onToss={(c) => run(() => api.toss(match.id, c)).then(setMatch)}
+            onElect={(d) => run(() => api.elect(match.id, d)).then(setMatch)}
+            onStartMatch={() => run(() => api.startMatch(match.id)).then(setMatch)}
+            onNextInnings={() => run(() => api.nextInnings(match.id)).then(setMatch)}
+            onPlayAgain={quit}
+          />
+          {error && (
+            <p className="rounded-lg bg-red-500/20 px-3 py-2 text-center text-xs text-red-100 ring-1 ring-red-400/30 backdrop-blur">
+              {error}
+            </p>
+          )}
+        </div>
 
         <PauseMenu
           open={paused}
@@ -275,55 +330,36 @@ export default function Page() {
         />
       </div>
 
-      {/* Solid control bar beneath the stadium. */}
-      <div className="z-10 mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2 px-2 pb-2 sm:px-3 sm:pb-3">
-        <Controls
-          match={match}
-          aim={aim}
-          setAim={setAim}
-          busy={busy}
-          userBatting={!!userBatting}
-          userBowling={userBowling}
-          bowlSwing={bowlSwing}
-          setBowlSwing={setBowlSwing}
-          bowlLength={bowlLength}
-          setBowlLength={setBowlLength}
-          onBowl={playBall}
-          onBowlBall={bowlBall}
-          onToss={(c) => run(() => api.toss(match.id, c)).then(setMatch)}
-          onElect={(d) => run(() => api.elect(match.id, d)).then(setMatch)}
-          onStartMatch={() => run(() => api.startMatch(match.id)).then(setMatch)}
-          onNextInnings={() => run(() => api.nextInnings(match.id)).then(setMatch)}
-          onPlayAgain={() => setMatch(null)}
-        />
-        {error && (
-          <p className="rounded-lg bg-red-500/15 px-3 py-2 text-center text-sm text-red-200">{error}</p>
-        )}
-      </div>
+      {/* Scorecard along the bottom, clear of the commentary at the top. */}
+      {inn && match.phase !== "finished" && (
+        <div className="z-10 shrink-0 px-2 pb-2 pt-1.5 sm:px-3">
+          <div className="mx-auto max-w-5xl">
+            <Scorecard match={match} innings={inn} />
+          </div>
+        </div>
+      )}
     </main>
   );
 }
 
 function Controls(props: {
   match: MatchState;
-  aim: Direction;
-  setAim: (d: Direction) => void;
   busy: boolean;
   userBatting: boolean;
   userBowling: boolean;
-  bowlSwing: Swing;
-  setBowlSwing: (s: Swing) => void;
+  lastSwing: Swing | null;
   bowlLength: Length;
-  setBowlLength: (l: Length) => void;
-  onBowl: () => void;
-  onBowlBall: () => void;
+  onPickLength: (l: Length) => void;
+  onNextBall: () => void;
+  onShot: (d: Direction) => void;
+  onBowl: (s: Swing) => void;
   onToss: (c: CoinSide) => Promise<unknown> | void;
   onElect: (d: TossChoice) => void;
   onStartMatch: () => void;
   onNextInnings: () => void;
   onPlayAgain: () => void;
 }) {
-  const { match, aim, setAim, busy, userBatting, userBowling, onBowl } = props;
+  const { match, busy, userBatting, userBowling } = props;
 
   if (match.phase === "toss" || match.phase === "elect" || match.phase === "toss_result") {
     return (
@@ -371,8 +407,8 @@ function Controls(props: {
               <span className="text-3xl">🤝</span>
             )}
           </div>
-          <p className="mt-1 text-lg font-bold text-white">{match.result}</p>
-          <div className="mt-2 flex justify-center gap-6 text-sm text-white/70">
+          <p className="mt-1 text-base font-bold leading-snug text-white">{match.result}</p>
+          <div className="mt-2 flex flex-col items-center gap-0.5 text-sm text-white/70">
             {match.innings.map((i, k) => (
               <span key={k}>
                 {match.teams[i.batting].name}{" "}
@@ -397,12 +433,11 @@ function Controls(props: {
   if (userBowling) {
     return (
       <BowlingControls
-        swing={props.bowlSwing}
-        setSwing={props.setBowlSwing}
         length={props.bowlLength}
-        setLength={props.setBowlLength}
+        onPickLength={props.onPickLength}
+        lastSwing={props.lastSwing}
         busy={busy}
-        onBowl={props.onBowlBall}
+        onBowl={props.onBowl}
       />
     );
   }
@@ -419,103 +454,157 @@ function Controls(props: {
     );
   }
 
+  return <BattingControls busy={busy} onNextBall={props.onNextBall} onShot={props.onShot} />;
+}
+
+/** A keyboard key, drawn as a small keycap. */
+function Kbd({ children }: { children: React.ReactNode }) {
+  return (
+    <kbd className="inline-grid min-w-[1.35rem] place-items-center rounded-md border border-white/25 bg-white/10 px-1 py-px font-mono text-[11px] font-bold leading-none text-white/90 shadow-[inset_0_-1px_0_rgba(255,255,255,0.15)]">
+      {children}
+    </kbd>
+  );
+}
+
+function DockTitle({ children, hint }: { children: React.ReactNode; hint?: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between">
+      <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-amber-300">{children}</span>
+      {hint}
+    </div>
+  );
+}
+
+/** A D-pad cell: the key, a label, and a click that does the same as the key. */
+function PadButton({
+  k,
+  label,
+  onClick,
+  disabled,
+  active,
+  className = "",
+}: {
+  k: string;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  active?: boolean;
+  className?: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`flex flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-semibold transition disabled:opacity-40 ${
+        active ? "bg-white text-slate-900" : "bg-white/10 text-white/85 hover:bg-white/20"
+      } ${className}`}
+    >
+      <span className="text-sm leading-none">{k}</span>
+      {label}
+    </button>
+  );
+}
+
+function BattingControls({
+  busy,
+  onNextBall,
+  onShot,
+}: {
+  busy: boolean;
+  onNextBall: () => void;
+  onShot: (d: Direction) => void;
+}) {
   return (
     <Panel>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="flex flex-1 gap-2">
-          {AIMS.map((a) => (
-            <button
-              key={a.value}
-              onClick={() => setAim(a.value)}
-              className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${
-                aim === a.value
-                  ? "bg-white text-slate-900"
-                  : "bg-white/10 text-white/80 hover:bg-white/20"
-              }`}
-            >
-              <span className="mr-1 opacity-60">{a.key}</span>
-              {a.label}
-            </button>
-          ))}
-        </div>
-        <button
-          onClick={onBowl}
-          disabled={busy}
-          className="rounded-lg bg-blue-600 px-6 py-3 font-bold text-white shadow-lg transition hover:bg-blue-500 disabled:opacity-50 sm:w-48"
-        >
-          {busy ? "…" : "Bowl next ball"}
-        </button>
+      <DockTitle hint={<Kbd>Enter</Kbd>}>Batting</DockTitle>
+      <button
+        onClick={onNextBall}
+        disabled={busy}
+        className="w-full rounded-lg bg-blue-600 px-3 py-2 text-sm font-bold text-white shadow-lg transition hover:bg-blue-500 disabled:opacity-50"
+      >
+        {busy ? "Ball in play…" : "Next ball"}
+      </button>
+      <div className="grid grid-cols-3 gap-1.5">
+        <span />
+        <PadButton k="↑" label="Straight" onClick={() => onShot("straight")} disabled={!busy} />
+        <span />
+        <PadButton k="←" label="Leg side" onClick={() => onShot("leg")} disabled={!busy} />
+        <span className="grid place-items-center text-lg" aria-hidden>
+          🏏
+        </span>
+        <PadButton k="→" label="Off side" onClick={() => onShot("off")} disabled={!busy} />
       </div>
-      <p className="text-center text-xs text-white/50">
-        Pick where to hit, press <b>Bowl</b>, then tap <b>SPACE</b> (or the pitch) as the ball
-        arrives. Time it right for a boundary.
+      <p className="text-center text-[11px] leading-snug text-white/55 max-sm:hidden">
+        Play the shot with <Kbd>←</Kbd> <Kbd>↑</Kbd> <Kbd>→</Kbd> as the ball reaches the bat.
       </p>
     </Panel>
   );
 }
 
 function BowlingControls({
-  swing,
-  setSwing,
   length,
-  setLength,
+  onPickLength,
+  lastSwing,
   busy,
   onBowl,
 }: {
-  swing: Swing;
-  setSwing: (s: Swing) => void;
   length: Length;
-  setLength: (l: Length) => void;
+  onPickLength: (l: Length) => void;
+  lastSwing: Swing | null;
   busy: boolean;
-  onBowl: () => void;
+  onBowl: (s: Swing) => void;
 }) {
   return (
     <Panel>
-      <div className="flex flex-col gap-2">
-        <div>
-          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-white/50">Length</p>
-          <div className="flex gap-1.5">
-            {LENGTHS.map((l) => (
-              <button
-                key={l.value}
-                onClick={() => setLength(l.value)}
-                className={`flex-1 rounded-lg px-2 py-2 text-xs font-semibold transition ${
-                  length === l.value ? `${l.color} text-black ring-2 ring-white/70` : "bg-white/10 text-white/80 hover:bg-white/20"
-                }`}
-              >
-                {l.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div>
-          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-white/50">Swing</p>
-          <div className="flex gap-1.5">
-            {SWINGS.map((s) => (
-              <button
-                key={s.value}
-                onClick={() => setSwing(s.value)}
-                className={`flex-1 rounded-lg px-2 py-2 text-xs font-semibold transition ${
-                  swing === s.value ? "bg-white text-slate-900" : "bg-white/10 text-white/80 hover:bg-white/20"
-                }`}
-              >
-                {s.key && <span className="mr-1 opacity-60">{s.key}</span>}
-                {s.label}
-              </button>
-            ))}
-          </div>
+      <DockTitle hint={<span className="text-[10px] text-white/50">{busy ? "Ball in play…" : "Your over"}</span>}>
+        Bowling
+      </DockTitle>
+
+      {/* Length, laid out like the pitch: yorker at the batsman's end, bouncer short. */}
+      <div className="flex flex-col gap-1">
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-white/45">
+          Length <span className="max-sm:hidden"><Kbd>1</Kbd>–<Kbd>5</Kbd></span>
+        </span>
+        <div className="flex flex-col gap-1 max-sm:grid max-sm:grid-cols-5">
+          {LENGTHS.map((l) => (
+            <button
+              key={l.value}
+              onClick={() => onPickLength(l.value)}
+              className={`flex items-center gap-2 rounded-md px-2 py-1 text-xs font-semibold transition max-sm:flex-col max-sm:gap-0.5 max-sm:px-1 max-sm:text-[10px] ${
+                length === l.value ? l.on : "bg-white/[0.07] text-white/80 hover:bg-white/15"
+              }`}
+            >
+              <span className={`h-2 w-2 rounded-full ${length === l.value ? "bg-black/60" : l.dot}`} />
+              <span className="flex-1 text-left max-sm:hidden">{l.label}</span>
+              <span className="sm:hidden">{l.short}</span>
+              <span className="font-mono text-[10px] opacity-60 max-sm:hidden">{l.key}</span>
+            </button>
+          ))}
         </div>
       </div>
-      <button
-        onClick={onBowl}
-        disabled={busy}
-        className="w-full rounded-lg bg-green-600 px-6 py-3 font-bold text-white shadow-lg transition hover:bg-green-500 disabled:opacity-50"
-      >
-        {busy ? "…" : "Bowl ⚾"}
-      </button>
-      <p className="text-center text-xs text-white/50">
-        Pick a <b>length</b> and <b>swing</b> (arrow keys: ← out, → in, ↑ straight, ↓ reverse), then{" "}
-        <b>Bowl</b>. The coloured ring shows where it will pitch.
+
+      {/* Swing: each arrow bowls straight away. */}
+      <div className="flex flex-col gap-1">
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-white/45">Bowl it</span>
+        <div className="grid grid-cols-3 gap-1.5">
+          <span />
+          <PadButton k="↑" label="Straight" onClick={() => onBowl("straight")} disabled={busy} active={lastSwing === "straight"} />
+          <span />
+          <PadButton k="←" label="Outswing" onClick={() => onBowl("outswing")} disabled={busy} active={lastSwing === "outswing"} />
+          <PadButton k="↓" label="Reverse" onClick={() => onBowl("reverse")} disabled={busy} active={lastSwing === "reverse"} />
+          <PadButton k="→" label="Inswing" onClick={() => onBowl("inswing")} disabled={busy} active={lastSwing === "inswing"} />
+        </div>
+        <PadButton
+          k="S"
+          label="Slower ball"
+          onClick={() => onBowl("slower")}
+          disabled={busy}
+          active={lastSwing === "slower"}
+          className="!flex-row !gap-2 justify-center"
+        />
+      </div>
+      <p className="text-center text-[11px] leading-snug text-white/55 max-sm:hidden">
+        Pick a length, then bowl with an arrow. The ring on the pitch shows where it lands.
       </p>
     </Panel>
   );
@@ -523,7 +612,7 @@ function BowlingControls({
 
 function Panel({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-3 rounded-xl bg-slate-900/90 p-4 ring-1 ring-white/10">
+    <div className="flex flex-col gap-2.5 rounded-xl bg-slate-950/80 p-3 shadow-2xl ring-1 ring-white/10 backdrop-blur-md">
       {children}
     </div>
   );
